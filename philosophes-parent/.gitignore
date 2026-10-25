@@ -1,0 +1,17 @@
+# Spring Boot / Maven
+target/
+*.class
+*.jar
+*.war
+*.log
+
+# Configuration Eclipse
+.settings/
+.project
+.classpath
+.metadata/
+bin/
+
+# Fichiers Système (macOS / Windows)
+.DS_Store
+Thumbs.db
