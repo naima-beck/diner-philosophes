@@ -1,0 +1,11 @@
+# Contexte de build = RACINE du projet (le pom parent y est). Voir docker-compose.yml.
+FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /app
+COPY . .
+RUN mvn -B -q -pl monitor-service -am package -DskipTests
+
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY --from=build /app/monitor-service/target/monitor-service-*-SNAPSHOT.jar app.jar
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "app.jar"]

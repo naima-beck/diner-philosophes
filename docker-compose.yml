@@ -25,3 +25,19 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
+
+  # Lancer avec : docker compose up -d --build monitor-service
+  # (Kafka + Zookeeper démarrent automatiquement avant lui)
+  monitor-service:
+    build:
+      context: .
+      dockerfile: monitor-service/Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # true = faux philosophes (outil de dev). À mettre à false dès que les vrais services tournent.
+      MONITOR_FAKE_PHILOSOPHERS_ENABLED: "true"
