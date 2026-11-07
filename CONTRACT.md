@@ -20,8 +20,6 @@ Noms de services (aussi les noms DNS dans Docker et Kubernetes) :
 | Moniteur + dashboard | `monitor-service` | 8080 |
 | Philosophe n° i | `philosopher-<i-1>` (StatefulSet), ex. `philosopher-0` pour `philoId=1` | 8081 |
 | Superviseur (sections 2 et 3.1/3.2) | `supervisor-service` | 8090 |
-| Master | `graph-master` | 8100 |
-| Workers | `graph-worker-<k>` | 8101 |
 
 Variables d'environnement communes à tous les services :
 
@@ -148,15 +146,21 @@ Règles à respecter dès le départ (le détail de l'arbitrage est du ressort d
 
 ## 6. Section 5 : Master-Worker (bloc C) **[À VALIDER C]**
 
-| Méthode | Route | Service | Corps | Réponse |
+Il n'y a **pas de service dédié** : le Master et les Workers sont des **philosophes** (énoncé : un philosophe joue le rôle de Master, les autres sont Workers). Les routes ci-dessous sont donc exposées par `philosopher-service` (port 8081), et le rôle est choisi au démarrage de chaque calcul.
+
+- **Master** : le philosophe qui reçoit la demande de calcul. Il découpe le graphe, envoie une tâche à chaque Worker, collecte et fusionne les résultats.
+- **Workers** : les autres philosophes, adresses via `PEERS_URL_TEMPLATE`.
+
+| Méthode | Route | Rôle qui la sert | Corps | Réponse |
 |---|---|---|---|---|
 | POST | `/tasks` | Worker | `{ "taskId": "t-12", "partition": 3, "nodes": [..], "edges": [[u,v], ...] }` | `202` |
 | POST | `/results` | Master | `{ "taskId": "t-12", "degrees": { "u": 3, "v": 1 } }` | `200` |
-| GET | `/health` | Worker | | `200` |
+| GET | `/health` | tous | | `200` |
 
 Règles :
 - `taskId` est unique et sert à l'idempotence : un résultat reçu deux fois pour la même tâche est ignoré (relance après timeout).
 - Chaque arête est attribuée à **une seule** partition (celle du nœud source), pour éviter le double comptage.
+- Un philosophe peut être Master pour un calcul et Worker pour un autre ; le calcul ne doit pas bloquer son cycle penser/avoir faim/manger.
 
 ## 7. Santé, logs et erreurs
 
@@ -169,4 +173,4 @@ Règles :
 
 - Version du contrat : `1.0`. Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
-- Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6), plateforme et moniteur (sections 1, 2, 3, 7).
+- Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).
