@@ -83,3 +83,12 @@ Clique droit sur MonitorServiceApplication.java > Run as > Java application
 
 Accessible à cette adresse : 
 http://localhost:8080/
+
+
+## Déploiement Kubernetes (Local)
+1. Compiler les images : 
+   - `docker build -t monitor-service:latest -f monitor-service/Dockerfile .`
+   - `docker build -t philosopher-service:latest -f philosopher-service/Dockerfile .`
+2. Lancer l'infrastructure : `kubectl apply -f k8s/diner-deployment.yaml`
+3. Accéder au dashboard : `kubectl port-forward svc/monitor-service 8080:8080`
+
