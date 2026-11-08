@@ -114,6 +114,48 @@ Deux types d'événements SSE.
 
 Le champ `forks` est l'état global **reconstruit par le moniteur** (c'est ce que lit `app.js`). `state` vaut `PENSER`, `AVOIR_FAIM` ou `MANGER`.
 
+
+## 3.3 Protocole à jetons (Algorithme de Ricart-Agrawala)
+
+1. Variables d'état (Ce que chaque philosophe doit stocker en mémoire)
+philoId : Son identifiant unique (de 0 à 4).
+
+localClock : Son horloge de Lamport (un entier qui démarre à 0).
+
+state : Son état actuel (THINKING, HUNGRY, ou EATING).
+
+tokens : L'état physique de ses deux fourchettes/jetons (ex: Gauche=Possédé, Droite=Prêté).
+
+requestQueue : Une liste d'attente locale pour stocker les demandes de ses voisins.
+
+2. Règle absolue de l'horloge (Lamport)
+À chaque fois qu'un philosophe envoie ou reçoit un message HTTP, il doit mettre à jour son horloge :localClock = Math.max(localClock, receivedClock) + 1
+
+3. Le cycle de vie d'un repas (L'algorithme)
+Étape A : Avoir faim (Demander les jetons)
+Quand le philosophe a faim, il passe à l'état HUNGRY. Il incrémente son horloge, et envoie un POST /protocol/request avec son (localClock, philoId) à ses deux voisins pour leur demander leurs jetons.
+
+Étape B : Recevoir une demande (L'Arbitrage)
+Quand un philosophe reçoit un POST /protocol/request d'un voisin :
+
+Si le philosophe est THINKING : Il s'en fiche, il envoie immédiatement le jeton demandé via POST /protocol/token.
+
+Si le philosophe est EATING : Il garde le jeton pour finir son repas, et ajoute la demande du voisin dans sa requestQueue.
+
+Si le philosophe est aussi HUNGRY (Conflit !) : On compare les horloges.
+
+Priorité au plus ancien : Celui qui a le plus petit localClock gagne.
+
+Égalité : En cas d'horloges identiques, le plus petit philoId gagne.
+
+Si le récepteur perd l'arbitrage, il cède son jeton (POST /protocol/token). S'il gagne, il garde son jeton et met le voisin dans sa requestQueue.
+
+Étape C : Manger
+Le philosophe ne passe à l'état EATING que lorsqu'il possède physiquement les deux jetons. Dès qu'il mange, il envoie son nouvel état au Monitor via Kafka.
+
+Étape D : Finir de manger
+Le philosophe repasse à l'état THINKING. Il regarde immédiatement sa requestQueue. S'il y a des voisins en attente, il leur envoie les jetons (POST /protocol/token) et vide sa file d'attente.
+
 ## 4. Sections 2, 3.1 et 3.2 : superviseur (bloc A)
 
 Le superviseur détient l'état des N fourchettes. Les philosophes l'interrogent en HTTP.
