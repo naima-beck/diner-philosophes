@@ -8,7 +8,7 @@
 | Terme | Définition |
 |---|---|
 | `philoId` | Entier de `1` à `N`. Identifiant d'un philosophe. |
-| `forkId` | Entier de `0` à `N-1`. La fourchette `i` est entre le philosophe d'index `i` et celui d'index `i+1` (index = `philoId - 1`). |
+| `forkId` | Entier de `0` à `N-1`. La fourchette `i` est entre le philosophe d'index `i+1` et celui d'index `i+2` (index = `philoId - 1`). |
 | `clock` | Horloge logique de Lamport **locale** au philosophe. Entier croissant. Non comparable entre philosophes. |
 | `timestamp` | Heure réelle (UTC, ISO 8601) de l'émission. Sert uniquement aux mesures de durée (temps d'attente). |
 | `seq` | Ordre d'arrivée au moniteur. Attribué par le monitor-service, jamais par les philosophes. |
