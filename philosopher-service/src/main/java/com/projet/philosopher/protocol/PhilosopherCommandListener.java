@@ -1,0 +1,58 @@
+package com.projet.philosopher.protocol;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.handler.annotation.Header;
+import org.springframework.messaging.handler.annotation.Payload;
+import org.springframework.stereotype.Component;
+
+/**
+ * Reçoit START / STOP / RESET sur "philosopher-commands" (CONTRACT.md 2.2).
+ * Chaque philosophe a son propre groupe Kafka : tous reçoivent toutes les commandes.
+ * "latest" : on ignore les vieilles commandes restées dans le topic.
+ */
+@Component
+@ConditionalOnProperty(name = "philosopher.protocol.enabled", havingValue = "true")
+public class PhilosopherCommandListener {
+
+    private static final Logger log = LoggerFactory.getLogger(PhilosopherCommandListener.class);
+
+    private final TokenPhilosopherLoop loop;
+    private final ObjectMapper mapper;
+    private final String myKey;
+
+    public PhilosopherCommandListener(TokenPhilosopherLoop loop, ObjectMapper mapper, @Value("${philo.id:1}") int philoId) {
+        this.loop = loop;
+        this.mapper = mapper;
+        this.myKey = String.valueOf(philoId);
+    }
+
+    @KafkaListener(topics = "philosopher-commands",
+            groupId = "philosopher-${philo.id:1}",
+            properties = "auto.offset.reset=latest")
+    public void onCommand(@Payload String payload,
+                          @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key) {
+        if (key != null && !key.equals("all") && !key.equals(myKey)) {
+            return;   // commande adressée à un autre philosophe
+        }
+        String command;
+        try {
+            command = mapper.readTree(payload).path("command").asText("");
+        } catch (Exception e) {
+            log.warn("[philosopher-service] philoId={} commande illisible : {}", myKey, payload);
+            return;
+        }
+        log.info("[philosopher-service] philoId={} commande={}", myKey, command);
+        switch (command) {
+            case "START" -> loop.startCommand();
+            case "STOP" -> loop.stopCommand();
+            case "RESET" -> loop.resetCommand();
+            default -> log.warn("[philosopher-service] philoId={} commande inconnue : {}", myKey, command);
+        }
+    }
+}
