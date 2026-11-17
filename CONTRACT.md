@@ -29,6 +29,7 @@ Variables d'environnement communes à tous les services :
 | `PHILO_ID` | Id du philosophe (déduit du nom du pod en Kubernetes) | `3` |
 | `PHILO_COUNT` | Nombre N de philosophes | `5` |
 | `PEERS_URL_TEMPLATE` | Modèle d'adresse des pairs | `http://philosopher-{index}:8081` |
+| `PHILOSOPHER_PROTOCOL_ENABLED` | Active la version à jetons du philosophe (§5). Absent ou `false` : le protocole n'est pas chargé | `true` |
 
 ## 2. Kafka
 
@@ -115,47 +116,6 @@ Deux types d'événements SSE.
 Le champ `forks` est l'état global **reconstruit par le moniteur** (c'est ce que lit `app.js`). `state` vaut `PENSER`, `AVOIR_FAIM` ou `MANGER`.
 
 
-## 3.3 Protocole à jetons (Algorithme de Ricart-Agrawala)
-
-1. Variables d'état (Ce que chaque philosophe doit stocker en mémoire)
-philoId : Son identifiant unique (de 0 à 4).
-
-localClock : Son horloge de Lamport (un entier qui démarre à 0).
-
-state : Son état actuel (THINKING, HUNGRY, ou EATING).
-
-tokens : L'état physique de ses deux fourchettes/jetons (ex: Gauche=Possédé, Droite=Prêté).
-
-requestQueue : Une liste d'attente locale pour stocker les demandes de ses voisins.
-
-2. Règle absolue de l'horloge (Lamport)
-À chaque fois qu'un philosophe envoie ou reçoit un message HTTP, il doit mettre à jour son horloge :localClock = Math.max(localClock, receivedClock) + 1
-
-3. Le cycle de vie d'un repas (L'algorithme)
-Étape A : Avoir faim (Demander les jetons)
-Quand le philosophe a faim, il passe à l'état HUNGRY. Il incrémente son horloge, et envoie un POST /protocol/request avec son (localClock, philoId) à ses deux voisins pour leur demander leurs jetons.
-
-Étape B : Recevoir une demande (L'Arbitrage)
-Quand un philosophe reçoit un POST /protocol/request d'un voisin :
-
-Si le philosophe est THINKING : Il s'en fiche, il envoie immédiatement le jeton demandé via POST /protocol/token.
-
-Si le philosophe est EATING : Il garde le jeton pour finir son repas, et ajoute la demande du voisin dans sa requestQueue.
-
-Si le philosophe est aussi HUNGRY (Conflit !) : On compare les horloges.
-
-Priorité au plus ancien : Celui qui a le plus petit localClock gagne.
-
-Égalité : En cas d'horloges identiques, le plus petit philoId gagne.
-
-Si le récepteur perd l'arbitrage, il cède son jeton (POST /protocol/token). S'il gagne, il garde son jeton et met le voisin dans sa requestQueue.
-
-Étape C : Manger
-Le philosophe ne passe à l'état EATING que lorsqu'il possède physiquement les deux jetons. Dès qu'il mange, il envoie son nouvel état au Monitor via Kafka.
-
-Étape D : Finir de manger
-Le philosophe repasse à l'état THINKING. Il regarde immédiatement sa requestQueue. S'il y a des voisins en attente, il leur envoie les jetons (POST /protocol/token) et vide sa file d'attente.
-
 ## 4. Sections 2, 3.1 et 3.2 : superviseur (bloc A)
 
 Le superviseur détient l'état des N fourchettes. Les philosophes l'interrogent en HTTP.
@@ -171,20 +131,153 @@ Les philosophes de cette phase publient les mêmes événements Kafka que partou
 
 ## 5. Section 3.3 : protocole à jetons **[À VALIDER B]**
 
-Chaque philosophe `Pi` gère la fourchette `Fi` et possède initialement son jeton. Pas de coordinateur. Les philosophes communiquent en HTTP, avec des timeouts et des retransmissions.
+### 5.1 Nom et principe
+
+**Protocole à jetons avec demandes diffusées, ordonnées par horloge de Lamport.** Ce n'est pas Ricart-Agrawala (où chaque pair donne une *permission* et où il n'y a pas de jeton). On reprend de Ricart-Agrawala l'ordre total des demandes `(ts, philoId)`, et on y ajoute des jetons uniques (un par fourchette) qui circulent entre les philosophes.
+
+- Chaque fourchette `Fi` a **un seul jeton**. Au démarrage, le philosophe `philoId = p` détient le jeton de la fourchette `p-1` (le philosophe 1 détient `F0`, le philosophe 2 détient `F1`, etc.).
+- Pas de coordinateur : les philosophes se parlent en HTTP (routes de 5.4).
+- Un philosophe mange **uniquement** s'il détient physiquement les deux jetons de ses fourchettes.
+- Toute demande est **diffusée à tous les autres philosophes** : chacun connaît donc toutes les demandes en attente et sait à qui donner un jeton qu'il détient.
+
+### 5.2 Règle d'attribution des deux fourchettes
+
+La demande contient la liste `forks` des deux fourchettes voulues (le protocole accepte deux fourchettes quelconques). Dans la simulation, le philosophe `philoId = p` demande `{(p-2) mod N, p-1}` : ce sont les deux fourchettes qui l'entourent (§1). Le philosophe 1 demande `{N-1, 0}`, le philosophe 2 demande `{0, 1}`, ce qui est cohérent avec `heldForks` de la section 2.1.
+
+**Règle de priorité (ordre total)** : la demande `(ts, philoId)` la plus petite passe d'abord (comparaison de `ts`, puis de `philoId` en cas d'égalité).
+
+**Règle de cession** : un philosophe qui détient le jeton de `f` et ne mange pas le donne à l'auteur de la **plus petite demande en attente qui contient `f`**. S'il est lui-même l'auteur de cette demande, il le garde.
+
+### 5.3 Données et horloge
+
+Variables locales de chaque philosophe :
+
+| Variable | Rôle |
+|---|---|
+| `clock` | Horloge de Lamport locale |
+| `state` | `PENSER`, `AVOIR_FAIM` ou `MANGER` (mêmes noms que le moniteur) |
+| `myReq` | Ma demande en cours `(ts, forks)`, ou `null`. **`ts` est figé au moment où j'ai faim et ne change plus jusqu'à la fin du repas** |
+| `tokens[f]` | `{held: bool, epoch: int}` : je détiens le jeton de `f` ? `epoch` = nombre de transferts déjà vus pour ce jeton |
+| `known[p]` | Dernière demande en attente connue du philosophe `p` : `(ts, forks)` |
+| `lastDone[p]` | Plus grand `ts` de demande de `p` déjà terminée (sert à ignorer les messages en retard) |
+
+Horloge : chaque message **envoyé** fait `clock = clock + 1` puis porte `ts = clock`. Chaque message **reçu** fait `clock = max(clock, ts_reçu) + 1`. Chaque événement Kafka (section 2.1) porte la valeur de `clock` à cet instant. La priorité compare **uniquement le `ts` de la demande** (figé), jamais `clock` : sinon l'ordre changerait à chaque message reçu.
+
+### 5.4 Routes
+
+Toutes répondent `202` tout de suite (le traitement se fait ensuite, sous verrou local). `400` si le corps est invalide.
 
 | Méthode | Route | Corps | Rôle |
 |---|---|---|---|
-| POST | `/protocol/request` | `{ "from": 2, "ts": 17, "forks": [1, 2] }` | Diffusion d'une demande horodatée (Lamport). Le récepteur la mémorise et met à jour son horloge |
-| POST | `/protocol/token` | `{ "from": 3, "forkId": 3, "ts": 21 }` | Transfert du jeton d'une fourchette |
-| POST | `/protocol/release` | `{ "from": 2, "forkId": 1, "ts": 30 }` | Notification de fin de repas (utile à la mémorisation des files) |
-| GET | `/protocol/state` | | État interne : horloge, jetons détenus, file des demandes (pour le debug et les tests) |
+| POST | `/protocol/request` | `{ "from": 2, "ts": 17, "forks": [0, 1] }` | Diffusion d'une demande à tous les autres |
+| POST | `/protocol/token` | `{ "from": 3, "forkId": 0, "epoch": 4, "ts": 21 }` | Transfert du jeton de `forkId` au philosophe appelé |
+| POST | `/protocol/release` | `{ "from": 2, "reqTs": 17, "ts": 30 }` | Diffusion de fin de repas : la demande `(from, reqTs)` est terminée, tout le monde l'oublie |
+| GET | `/protocol/state` | | `{ "philoId", "clock", "state", "myReq", "tokens", "epochs", "known" }` (debug et tests) |
 
-Règles à respecter dès le départ (le détail de l'arbitrage est du ressort du bloc B) :
-- **Idempotence** : un message reçu deux fois (retransmission) ne doit rien casser. Chaque message porte `(from, ts)`, qui sert d'identifiant unique.
-- **Ordre total** : en cas de demandes concurrentes, la priorité va au plus petit couple `(ts, philoId)`.
-- Une réponse HTTP rapide (`202`) suffit : le traitement lourd ne bloque pas l'appelant.
-- Aucun philosophe ne mange sans détenir **physiquement** les deux jetons.
+Une demande, un jeton ou une fin de repas reçus **deux fois** ne changent rien (idempotence, voir 5.5). Identifiants : demande et release = `(from, ts)` ; jeton = `(forkId, epoch)`.
+
+### 5.5 Algorithme (tout est exécuté sous un verrou local, un message à la fois)
+
+```
+avoirFaim():                            // fin de la réflexion
+    clock++ ; state = AVOIR_FAIM
+    myReq = (ts = clock, forks = fourchettesVoulues())
+    known[moi] = myReq
+    Kafka : HUNGRY (heldForks = [])
+    diffuser POST /protocol/request {moi, myReq.ts, myReq.forks} à tous les autres
+        (retransmis toutes les 2 s tant que state == AVOIR_FAIM)
+    evaluer()
+
+surRequest(from, ts, forks):
+    clock = max(clock, ts) + 1
+    si ts <= lastDone[from] ou (known[from] existe et known[from].ts >= ts) : ignorer   // doublon ou retard
+    known[from] = (ts, forks)          // remplace une demande plus ancienne du même philosophe
+    evaluer()
+
+surToken(from, f, epoch, ts):
+    clock = max(clock, ts) + 1
+    si epoch <= tokens[f].epoch : ignorer                                                // doublon
+    tokens[f] = {held: true, epoch: epoch}
+    si state == PENSER : renvoyer POST /protocol/release {moi, lastDone[moi], clock} à `from`
+        // on m'envoie un jeton alors que je ne demande rien : ma vieille demande traîne chez lui (release perdue)
+        // sans cela, deux demandes « fantômes » pourraient se renvoyer le jeton sans fin
+    evaluer()
+
+surRelease(from, reqTs, ts):
+    clock = max(clock, ts) + 1
+    lastDone[from] = max(lastDone[from], reqTs)
+    si known[from] existe et known[from].ts <= reqTs : supprimer known[from]
+    evaluer()
+
+evaluer():
+    si state == MANGER : retour                       // on ne coupe jamais un repas
+    pour chaque f tel que tokens[f].held :
+        m = plus petite demande (ts, p) de known qui contient f
+        si m existe et m.p != moi : ceder(f, m.p)     // même si j'ai faim : je perds l'arbitrage
+    si state == AVOIR_FAIM et je détiens les deux jetons de myReq.forks :
+        manger()
+
+ceder(f, vers):
+    tokens[f].held = false ; tokens[f].epoch++
+    clock++ ; envoyer POST /protocol/token {moi, f, tokens[f].epoch, clock} à vers
+        (retransmis jusqu'à réponse 202)
+
+manger():
+    state = MANGER ; Kafka : EATING (heldForks = myReq.forks)
+
+finDeRepas():
+    state = PENSER ; Kafka : DONE (heldForks = [])
+    lastDone[moi] = myReq.ts ; supprimer known[moi] ; r = myReq ; myReq = null
+    clock++ ; diffuser POST /protocol/release {moi, r.ts, clock} à tous les autres
+    evaluer()                                         // donne les jetons aux demandeurs en attente
+```
+
+**Le perdant n'a rien à redemander.** Sa demande `(ts, forks)` est déjà connue de tous, avec son `ts` d'origine (il ne perd donc pas sa place). Dès que le jeton cédé est libre (fin du repas de celui qui l'a reçu), son détenteur l'envoie à la plus petite demande en attente, qui sera de nouveau la sienne ou une plus ancienne. La retransmission périodique de `request` couvre une demande perdue.
+
+**Philosophe suspendu (`STOP`) :** il ne devient plus affamé, mais il **continue de répondre aux messages du protocole** et de céder ses jetons. Sinon il bloquerait tout le monde.
+
+### 5.6 Timeouts, retransmissions, pannes
+
+- Chaque appel sortant : timeout **2 s**, **3 tentatives** avec attente croissante (200 ms, 400 ms, 800 ms) comme au §7.
+- Au-delà : on continue d'essayer toutes les 5 s tant que le message est utile (`request` tant que `AVOIR_FAIM`, `token` et `release` jusqu'à un `202`). Chaque philosophe a une file d'envoi par pair, pour qu'un pair lent ne ralentisse pas les autres.
+- Un jeton en cours d'envoi est considéré comme **non détenu** par l'expéditeur : personne ne peut le croire à deux endroits (priorité à la sûreté).
+- Une `release` perdue se corrige d'elle-même : la prochaine demande du même philosophe (plus grand `ts`) remplace l'ancienne dans `known`.
+- **Limite connue :** si un philosophe qui détient un jeton tombe définitivement, ce jeton est perdu et les demandeurs de cette fourchette attendent. Pas de régénération de jeton (elle demanderait un consensus). C'est un point de comparaison avec ZooKeeper (section 3.4).
+
+### 5.7 Propriétés et arguments
+
+- **Exclusion mutuelle.** Il n'existe qu'un jeton par fourchette, et il n'est cédé que si son détenteur ne mange pas. Donc deux philosophes ne peuvent pas manger avec la même fourchette. Les `epoch` empêchent un doublon de jeton retardé de le faire revivre.
+- **Pas d'interblocage.** Les demandes sont totalement ordonnées. Soit `R*` la plus petite demande en attente. Tout détenteur d'un jeton qui la concerne (et qui ne mange pas) le lui cède, car `R*` est la plus petite pour ses deux fourchettes. Un détenteur qui mange finit en temps fini. `R*` obtient donc ses deux jetons et mange. Il n'y a pas de cycle d'attente, car chaque cession se fait vers une demande plus petite.
+- **Pas de famine, équité.** Le `ts` d'une demande est figé. Une fois sa diffusion reçue par tous, tout philosophe qui demande ensuite obtient un `ts` plus grand (règle de Lamport). Les demandes qui peuvent passer avant elle sont donc celles déjà en attente (au plus `N-1`, un philosophe n'ayant qu'une demande à la fois) ou diffusées en même temps. Une demande est ainsi dépassée au plus `N-1` fois, ce qui donne une attente bornée. Cette preuve suppose que les messages finissent par arriver (d'où les retransmissions de 5.6).
+
+### 5.8 Exemples
+
+**Conflit à 2 (N = 5).** P1 veut `{4, 0}` et P2 veut `{0, 1}`. Ils se disputent `F0`, détenue par P1. Tous deux ont faim avec `clock = 0` : `ts = 1` chacun, donc `(1, P1) < (1, P2)`.
+1. P1 et P2 diffusent leur demande. P1 garde `F0` : sa demande est la plus petite pour `F0`.
+2. P5 est en train de penser et détient `F4` : il la donne à P1 (seule demande pour `F4`). P1 a `F4` et `F0` : il **mange**.
+3. P2 attend `F0` : P1 mange, il ne cède rien. À la fin du repas, P1 diffuse `release`, puis `evaluer()` cède `F0` à P2 (plus petite demande restante pour `F0`).
+4. P2 a `F0` et `F1` : il mange. Il n'y a eu ni interblocage ni inversion de priorité.
+
+**Conflit à 3 (N = 3), cas classique d'interblocage.** P1 veut `{2, 0}`, P2 veut `{0, 1}`, P3 veut `{1, 2}`. Chacun détient sa fourchette (`F0`, `F1`, `F2`) : sans protocole, chacun attend celle d'un autre pour toujours. Tous ont faim en même temps : `ts = 1`, donc l'ordre est P1 < P2 < P3.
+1. `F2` est à P3 : la plus petite demande pour `F2` est celle de P1, donc P3 **perd l'arbitrage et cède `F2` à P1**, bien qu'il ait faim. P1 a `F2` et `F0` : il mange.
+2. P2 garde `F1` (la plus petite demande pour `F1` est la sienne). P3 n'a plus rien mais sa demande `(1, P3)` est connue de tous.
+3. Fin du repas de P1 : `F0` va à P2 (plus petite demande), `F2` va à P3. P2 a `F0` et `F1` : il mange.
+4. Fin du repas de P2 : `F1` va à P3. P3 a `F1` et `F2` : il mange. Ordre `P1, P2, P3` : le plus ancien passe d'abord et personne ne reste bloqué.
+
+### 5.9 Ce que les tests (bloc B / Antonin) doivent vérifier
+
+- `request` reçue deux fois, ou en retard (`ts <= lastDone`) : rien ne change. `token` avec `epoch` déjà vu : ignoré.
+- Détenteur de jeton qui pense : cède immédiatement à la plus petite demande. Détenteur qui mange : ne cède pas, et cède à la fin du repas.
+- Égalité de `ts` : le plus petit `philoId` gagne.
+- Le scénario à 3 philosophes de 5.8 se termine, dans l'ordre attendu.
+- Jamais deux `EATING` avec la même fourchette dans les événements Kafka (le moniteur le signale par `VIOLATION_EXCLUSION_MUTUELLE`).
+- Pair lent ou indisponible : retransmission, pas de blocage des autres philosophes.
+
+### 5.10 Points à valider par B
+
+- **`RESET` :** les messages encore en vol d'avant le `RESET` doivent être ignorés. Proposition : un champ `gen` (génération) incrémenté à chaque `RESET`, présent dans chaque message du protocole.
+- Délais de retransmission (2 s, 5 s) à ajuster selon les tests.
+- Besoin éventuel d'un champ `to` dans `/protocol/token` si le routage change.
 
 ## 6. Section 5 : Master-Worker (bloc C) **[À VALIDER C]**
 
@@ -213,6 +306,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.0`. Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.1` (1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).

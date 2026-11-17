@@ -8,8 +8,8 @@
 
 const DEFAULTS = {
   // --- Branchements ---
-  DATA_SOURCE: 'mock',      // 'mock' : données factices | 'sse' : flux du monitor-service
-  COMMAND_TARGET: 'mock',   // 'mock' : boutons simulés  | 'http' : POST /api/command/*
+  DATA_SOURCE: 'sse',      // 'mock' : données factices | 'sse' : flux du monitor-service
+  COMMAND_TARGET: 'http',   // 'mock' : boutons simulés  | 'http' : POST /api/command/*
 
   // --- Adresses (utilisées uniquement par les modes réels) ---
   STREAM_URL: '/api/stream',

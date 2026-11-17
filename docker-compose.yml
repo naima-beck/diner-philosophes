@@ -1,3 +1,17 @@
+x-philosopher: &philosopher
+  image: philosopher-service:latest
+  build:
+    context: .
+    dockerfile: philosopher-service/Dockerfile
+  depends_on:
+    kafka:
+      condition: service_healthy
+  environment: &philo-env
+    SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    PHILO_COUNT: "5"
+    PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
+    PHILOSOPHER_PROTOCOL_ENABLED: "true"
+
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.1
@@ -40,4 +54,24 @@ services:
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       # true = faux philosophes (outil de dev). À mettre à false dès que les vrais services tournent.
-      MONITOR_FAKE_PHILOSOPHERS_ENABLED: "true"
+      MONITOR_FAKE_PHILOSOPHERS_ENABLED: "false"
+
+  philosopher-0:
+    <<: *philosopher
+    environment: { <<: *philo-env, PHILO_ID: "1" }
+
+  philosopher-1:
+    <<: *philosopher
+    environment: { <<: *philo-env, PHILO_ID: "2" }
+
+  philosopher-2:
+    <<: *philosopher
+    environment: { <<: *philo-env, PHILO_ID: "3" }
+
+  philosopher-3:
+    <<: *philosopher
+    environment: { <<: *philo-env, PHILO_ID: "4" }
+
+  philosopher-4:
+    <<: *philosopher
+    environment: { <<: *philo-env, PHILO_ID: "5" }
