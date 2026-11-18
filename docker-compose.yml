@@ -11,6 +11,7 @@ x-philosopher: &philosopher
     PHILO_COUNT: "5"
     PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
     PHILOSOPHER_PROTOCOL_ENABLED: "true"
+    SUPERVISOR_URL: "http://supervisor-service:8090"
 
 services:
   zookeeper:
@@ -56,6 +57,15 @@ services:
       PHILO_COUNT: "5"
       # true = faux philosophes (outil de dev). À mettre à false dès que les vrais services tournent.
       MONITOR_FAKE_PHILOSOPHERS_ENABLED: "false"
+
+  supervisor-service:
+    build:
+      context: .
+      dockerfile: supervisor-service/Dockerfile
+    ports:
+      - "8090:8090"
+    environment:
+      PHILO_COUNT: "5"
 
   philosopher-0:
     <<: *philosopher
