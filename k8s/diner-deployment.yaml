@@ -1,3 +1,6 @@
+# Déploiement complet du dîner : kubectl apply -f k8s/diner-deployment.yaml
+# Images locales (Docker Desktop / kind) : imagePullPolicy: Never, voir README §7.
+
 # 1. Configuration partagée
 apiVersion: v1
 kind: ConfigMap
@@ -7,6 +10,8 @@ data:
   SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
   PHILO_COUNT: "5"
   PEERS_URL_TEMPLATE: "http://philosopher-{index}.philosophers-headless:8081"
+  SUPERVISOR_URL: "http://supervisor-service:8090"
+  PHILOSOPHER_PROTOCOL_ENABLED: "true"
 
 ---
 # 2. Zookeeper & Kafka
@@ -34,6 +39,7 @@ spec:
       labels:
         app: zookeeper
     spec:
+      enableServiceLinks: false
       containers:
         - name: zookeeper
           image: confluentinc/cp-zookeeper:7.6.1
@@ -42,6 +48,13 @@ spec:
               value: "2181"
             - name: ZOOKEEPER_TICK_TIME
               value: "2000"
+          ports:
+            - containerPort: 2181
+          readinessProbe:
+            tcpSocket:
+              port: 2181
+            initialDelaySeconds: 5
+            periodSeconds: 5
 
 ---
 apiVersion: v1
@@ -68,6 +81,9 @@ spec:
       labels:
         app: kafka
     spec:
+      # Sans ça, Kubernetes injecte KAFKA_PORT=tcp://... (service « kafka »),
+      # que l'image Confluent prend pour sa propre config et refuse de démarrer.
+      enableServiceLinks: false
       containers:
         - name: kafka
           image: confluentinc/cp-kafka:7.6.1
@@ -82,6 +98,18 @@ spec:
               value: "PLAINTEXT://kafka:9092"
             - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
               value: "1"
+          ports:
+            - containerPort: 9092
+          readinessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 60
+            periodSeconds: 10
 
 ---
 # 3. Monitor Service
@@ -90,7 +118,7 @@ kind: Service
 metadata:
   name: monitor-service
 spec:
-  type: NodePort # Permet d'y accéder depuis ton navigateur
+  type: NodePort # accès depuis le navigateur (ou kubectl port-forward)
   ports:
     - port: 8080
       targetPort: 8080
@@ -111,22 +139,89 @@ spec:
       labels:
         app: monitor-service
     spec:
+      enableServiceLinks: false
       containers:
         - name: monitor
-          image: monitor-service:latest # À remplacer par ton tag d'image final
-          imagePullPolicy: Never # Si tu testes avec Minikube/Docker Desktop local
+          image: monitor-service:latest
+          imagePullPolicy: Never
           envFrom:
             - configMapRef:
                 name: diner-config
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 40
+            periodSeconds: 10
 
 ---
-# 4. StatefulSet des Philosophes
+# 4. Superviseur (sections 2 et 3.1/3.2)
+apiVersion: v1
+kind: Service
+metadata:
+  name: supervisor-service
+spec:
+  ports:
+    - port: 8090
+      targetPort: 8090
+  selector:
+    app: supervisor-service
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supervisor-service
+spec:
+  replicas: 1 # une seule instance : c'est elle qui détient l'état des fourchettes
+  selector:
+    matchLabels:
+      app: supervisor-service
+  template:
+    metadata:
+      labels:
+        app: supervisor-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: supervisor
+          image: supervisor-service:latest
+          imagePullPolicy: Never
+          envFrom:
+            - configMapRef:
+                name: diner-config
+          ports:
+            - containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8090
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8090
+            initialDelaySeconds: 40
+            periodSeconds: 10
+
+---
+# 5. StatefulSet des Philosophes
 apiVersion: v1
 kind: Service
 metadata:
   name: philosophers-headless
 spec:
-  clusterIP: None # Service Headless obligatoire pour un StatefulSet
+  clusterIP: None # Service headless obligatoire pour un StatefulSet
+  # Les pairs doivent pouvoir se joindre par DNS avant d'être tous « Ready »
+  publishNotReadyAddresses: true
   selector:
     app: philosopher
   ports:
@@ -138,7 +233,8 @@ metadata:
   name: philosopher
 spec:
   serviceName: "philosophers-headless"
-  replicas: 5
+  replicas: 5 # garder égal à PHILO_COUNT
+  podManagementPolicy: Parallel # les 5 démarrent ensemble au lieu d'un par un
   selector:
     matchLabels:
       app: philosopher
@@ -147,17 +243,30 @@ spec:
       labels:
         app: philosopher
     spec:
+      enableServiceLinks: false
       containers:
         - name: philosopher
-          image: philosopher-service:latest # À remplacer par le nom d'image final
+          image: philosopher-service:latest
           imagePullPolicy: Never
           command:
             - "sh"
             - "-c"
-            # Extrait le numéro du pod (ex: philosopher-2 -> id 3) et lance l'app
-            - "export PHILO_ID=$((${HOSTNAME##*-} + 1)) && java -jar /app.jar"
+            # Numéro du pod -> PHILO_ID (philosopher-2 -> 3). Même jar que le Dockerfile.
+            - "export PHILO_ID=$((${HOSTNAME##*-} + 1)) && exec java -jar /app/app.jar"
           envFrom:
             - configMapRef:
                 name: diner-config
           ports:
             - containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8081
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            initialDelaySeconds: 40
+            periodSeconds: 10

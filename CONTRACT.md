@@ -8,7 +8,7 @@
 | Terme | Définition |
 |---|---|
 | `philoId` | Entier de `1` à `N`. Identifiant d'un philosophe. |
-| `forkId` | Entier de `0` à `N-1`. La fourchette `i` est entre le philosophe d'index `i+1` et celui d'index `i+2` (index = `philoId - 1`).Philosophe d’index k, fourchette k-1 à droite, k à gauche |
+| `forkId` | Entier de `0` à `N-1`. La fourchette `i` est entre `philoId = i+1` et `philoId = i+2` (modulo N : la fourchette `N-1` est entre `N` et `1`). Autrement dit, le philosophe `p` utilise la fourchette `(p-2) mod N` à droite et `p-1` à gauche (voir `ForkAssignment.forksOf`). Exemple N = 5 : philo 1 → [4, 0], philo 2 → [0, 1], philo 5 → [3, 4]. |
 | `clock` | Horloge logique de Lamport **locale** au philosophe. Entier croissant. Non comparable entre philosophes. |
 | `timestamp` | Heure réelle (UTC, ISO 8601) de l'émission. Sert uniquement aux mesures de durée (temps d'attente). |
 | `seq` | Ordre d'arrivée au moniteur. Attribué par le monitor-service, jamais par les philosophes. |
@@ -29,6 +29,7 @@ Variables d'environnement communes à tous les services :
 | `PHILO_ID` | Id du philosophe (déduit du nom du pod en Kubernetes) | `3` |
 | `PHILO_COUNT` | Nombre N de philosophes | `5` |
 | `PEERS_URL_TEMPLATE` | Modèle d'adresse des pairs | `http://philosopher-{index}:8081` |
+| `SUPERVISOR_URL` | Adresse du superviseur (sections 2 et 3.1/3.2) | `http://supervisor-service:8090` |
 | `PHILOSOPHER_PROTOCOL_ENABLED` | Active la version à jetons du philosophe (§5). Absent ou `false` : le protocole n'est pas chargé | `true` |
 
 ## 2. Kafka

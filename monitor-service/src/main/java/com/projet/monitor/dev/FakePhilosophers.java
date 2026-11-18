@@ -3,6 +3,7 @@ package com.projet.monitor.dev;
 import com.projet.monitor.messaging.KafkaTopicsConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -24,11 +25,13 @@ public class FakePhilosophers {
     private static final Logger log = LoggerFactory.getLogger(FakePhilosophers.class);
 
     private final KafkaTemplate<String, String> kafka;
-    private final FakeTable table = new FakeTable(5, new Random());
+    private final FakeTable table;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
-    public FakePhilosophers(KafkaTemplate<String, String> kafka) {
+    public FakePhilosophers(KafkaTemplate<String, String> kafka,
+                            @Value("${monitor.philo-count}") int philoCount) {
         this.kafka = kafka;
+        this.table = new FakeTable(philoCount, new Random());
         log.warn("FAUX PHILOSOPHES ACTIVÉS (outil de dev) : envoie START depuis le dashboard");
     }
 

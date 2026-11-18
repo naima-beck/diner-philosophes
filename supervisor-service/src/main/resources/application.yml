@@ -1,5 +1,18 @@
 server:
-  port: 8082
+  port: 8090
 spring:
   application:
     name: supervisor-service
+logging:
+  include-application-name: false
+  pattern:
+    level: "[${spring.application.name}] %5p"
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true

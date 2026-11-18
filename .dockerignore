@@ -1,0 +1,8 @@
+**/target
+**/.DS_Store
+.git
+.github
+k8s
+**/.settings
+**/.classpath
+**/.project

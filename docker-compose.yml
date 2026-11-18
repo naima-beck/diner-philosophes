@@ -11,6 +11,7 @@ x-philosopher: &philosopher
     PHILO_COUNT: "5"
     PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
     PHILOSOPHER_PROTOCOL_ENABLED: "true"
+    SUPERVISOR_URL: "http://supervisor-service:8090"
 
 services:
   zookeeper:
@@ -34,11 +35,14 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    # Test du port 9092 sans lancer de JVM : « kafka-topics --list » prenait plus de 10 s
+    # sur une machine chargée, et compose déclarait Kafka en échec alors qu'il tournait.
     healthcheck:
-      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
+      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/9092"]
+      start_period: 20s
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   # Lancer avec : docker compose up -d --build monitor-service
   # (Kafka + Zookeeper démarrent automatiquement avant lui)
@@ -53,8 +57,18 @@ services:
       - "8080:8080"
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PHILO_COUNT: "5"
       # true = faux philosophes (outil de dev). À mettre à false dès que les vrais services tournent.
       MONITOR_FAKE_PHILOSOPHERS_ENABLED: "false"
+
+  supervisor-service:
+    build:
+      context: .
+      dockerfile: supervisor-service/Dockerfile
+    ports:
+      - "8090:8090"
+    environment:
+      PHILO_COUNT: "5"
 
   philosopher-0:
     <<: *philosopher

@@ -18,8 +18,11 @@ public class CommandPublisher {
         this.kafka = kafka;
     }
 
+    /** Clé Kafka des commandes destinées à tous les philosophes (CONTRACT.md, section 2). */
+    public static final String KEY_ALL = "all";
+
     public void publish(Command command) {
-        kafka.send(KafkaTopicsConfig.TOPIC_PHILOSOPHER_COMMANDS, command.toJson())
+        kafka.send(KafkaTopicsConfig.TOPIC_PHILOSOPHER_COMMANDS, KEY_ALL, command.toJson())
                 .whenComplete((result, error) -> {
                     if (error != null) {
                         log.error("Commande {} NON envoyée à Kafka", command, error);
