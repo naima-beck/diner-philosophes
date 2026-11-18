@@ -30,7 +30,19 @@ Variables d'environnement communes à tous les services :
 | `PHILO_COUNT` | Nombre N de philosophes | `5` |
 | `PEERS_URL_TEMPLATE` | Modèle d'adresse des pairs | `http://philosopher-{index}:8081` |
 | `SUPERVISOR_URL` | Adresse du superviseur (sections 2 et 3.1/3.2) | `http://supervisor-service:8090` |
-| `PHILOSOPHER_PROTOCOL_ENABLED` | Active la version à jetons du philosophe (§5). Absent ou `false` : le protocole n'est pas chargé | `true` |
+| `PHILOSOPHER_MODE` | Comportement du philosophe, **un seul à la fois** (tableau ci-dessous). Absent : `token`. Valeur inconnue : le philosophe refuse de démarrer | `token` |
+
+Valeurs de `PHILOSOPHER_MODE` :
+
+| Valeur | Section du sujet | Comportement | Responsable |
+|---|---|---|---|
+| `free` | §1 | Philosophes gâtés : aucune fourchette partagée, tous peuvent manger en même temps | Axelle |
+| `supervisor` | §2 | Demande ses fourchettes une par une au superviseur (`/forks/{id}/acquire`) | Axelle |
+| `supervisor-lock` | §3.1, §3.2 | Demande les deux fourchettes d'un coup, tout ou rien (`/forks/acquire-both`) | Axelle |
+| `token` | §3.3 | Protocole à jetons entre philosophes (§5 de ce contrat) | Naïma |
+| `zookeeper` | §3.4 | Verrou distribué ZooKeeper / Curator | Antonin |
+
+Dans le code, chaque mode active ses beans avec `@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.FREE)` (constantes dans `PhilosopherMode.java`). Un mode apporte tout ce dont il a besoin : sa boucle, son écoute des commandes START / STOP / RESET (§2.2), ses routes. Tous les modes publient les mêmes événements (§2.1) : le moniteur et le dashboard fonctionnent sans changement.
 
 ## 2. Kafka
 
@@ -324,6 +336,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.2` (1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.3` (1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).

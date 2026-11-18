@@ -1,5 +1,7 @@
 package com.projet.philosopher.protocol;
 
+import com.projet.philosopher.PhilosopherMode;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -17,7 +19,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * START / STOP / RESET viennent de PhilosopherCommandListener.
  */
 @Component
-@ConditionalOnProperty(name = "philosopher.protocol.enabled", havingValue = "true")
+@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.TOKEN, matchIfMissing = true)
 public class TokenPhilosopherLoop {
 
     private static final Logger log = LoggerFactory.getLogger(TokenPhilosopherLoop.class);

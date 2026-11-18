@@ -9,7 +9,7 @@ Tout est dans le nouveau paquet `philosopher-service/src/main/java/com/projet/ph
 
 ## Le flag (comme `monitor.fake-philosophers.enabled`)
 - `env.js` ne concerne que le dashboard (mock / sse). Pour le Java, le même principe est un flag Spring.
-- `PHILOSOPHER_PROTOCOL_ENABLED=true` (ou `philosopher.protocol.enabled=true`) charge tout le protocole. Absent ou `false` : rien n'est chargé, la version d'Axelle reste intacte.
+- `PHILOSOPHER_MODE=token` (valeur par défaut, ou `philosopher.mode=token`) charge tout le protocole. Avec un autre mode (`free`, `supervisor`…), rien du protocole n'est chargé, la version d'Axelle reste intacte.
 - Côté moniteur : mettre `MONITOR_FAKE_PHILOSOPHERS_ENABLED=false` quand les vrais philosophes tournent.
 - Variables lues : `PHILO_ID`, `PHILO_COUNT`, `PEERS_URL_TEMPLATE` (défaut `http://philosopher-{index}:8081`). En local sur une machine : `http://localhost:{port}` (`{port}` = 8081 + index) avec `SERVER_PORT=8081..8085`.
 - Durées (optionnelles) : `philosopher.think.min-ms/max-ms`, `philosopher.eat.min-ms/max-ms`.

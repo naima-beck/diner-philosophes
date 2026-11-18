@@ -1,5 +1,7 @@
 package com.projet.philosopher.protocol;
 
+import com.projet.philosopher.PhilosopherMode;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +22,7 @@ import org.springframework.stereotype.Component;
  * Rejouer l'historique est sans danger : la dernière commande l'emporte, et un RESET déjà vu est ignoré (gen).
  */
 @Component
-@ConditionalOnProperty(name = "philosopher.protocol.enabled", havingValue = "true")
+@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.TOKEN, matchIfMissing = true)
 public class PhilosopherCommandListener {
 
     private static final Logger log = LoggerFactory.getLogger(PhilosopherCommandListener.class);
