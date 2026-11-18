@@ -25,12 +25,69 @@ jobs:
       - name: Compiler et lancer les tests (tous les modules)
         run: mvn -B clean verify
 
-  docker-build:
-    name: docker-build
+  # Construit les 3 images, les déploie dans un vrai cluster Kubernetes jetable (kind)
+  # et vérifie que tout démarre. Sur main, publie ensuite les images sur GitHub Packages.
+  docker-and-deploy:
+    name: docker-and-deploy
     runs-on: ubuntu-latest
-    needs: build-and-test   # ne construit l'image que si les tests passent
+    needs: build-and-test   # ne construit les images que si les tests passent
+    permissions:
+      contents: read
+      packages: write       # pour publier sur ghcr.io (seulement sur main)
     steps:
       - uses: actions/checkout@v4
 
-      - name: Construire l'image du monitor-service (sans la publier)
-        run: docker build -f monitor-service/Dockerfile -t monitor-service:ci .
+      - name: Construire les images des 3 services
+        run: |
+          for svc in monitor-service philosopher-service supervisor-service; do
+            docker build -f "$svc/Dockerfile" -t "$svc:latest" .
+          done
+
+      - name: Créer un cluster Kubernetes jetable (kind)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: diner
+
+      - name: Charger les images dans le cluster
+        run: |
+          for svc in monitor-service philosopher-service supervisor-service; do
+            kind load docker-image "$svc:latest" --name diner
+          done
+
+      - name: Déployer (k8s/diner-deployment.yaml)
+        run: kubectl apply -f k8s/diner-deployment.yaml
+
+      - name: Attendre que tout soit prêt
+        run: |
+          kubectl rollout status deployment/zookeeper --timeout=180s
+          kubectl rollout status deployment/kafka --timeout=240s
+          kubectl rollout status deployment/supervisor-service --timeout=240s
+          kubectl rollout status deployment/monitor-service --timeout=240s
+          kubectl rollout status statefulset/philosopher --timeout=300s
+
+      - name: Vérifier la santé du moniteur
+        run: |
+          kubectl port-forward svc/monitor-service 8080:8080 &
+          sleep 5
+          curl -fsS http://localhost:8080/actuator/health
+
+      - name: En cas d'échec, afficher l'état et les logs
+        if: failure()
+        run: |
+          kubectl get pods -o wide
+          kubectl describe pods | tail -n 200
+          kubectl logs -l app=kafka --tail=50 || true
+          kubectl logs -l app=monitor-service --tail=100 || true
+          kubectl logs -l app=philosopher --tail=50 --prefix || true
+
+      - name: Publier les images sur ghcr.io (main uniquement)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          for svc in monitor-service philosopher-service supervisor-service; do
+            for tag in latest "${GITHUB_SHA::7}"; do
+              docker tag "$svc:latest" "ghcr.io/$owner/diner-$svc:$tag"
+              docker push "ghcr.io/$owner/diner-$svc:$tag"
+            done
+          done
