@@ -4,6 +4,7 @@ spring:
   application:
     name: supervisor-service
 logging:
+  include-application-name: false
   pattern:
     level: "[${spring.application.name}] %5p"
 management:

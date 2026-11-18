@@ -6,6 +6,7 @@ spring:
   kafka:
     bootstrap-servers: localhost:29092
 logging:
+  include-application-name: false
   pattern:
     level: "[${spring.application.name}] %5p"
 management:
