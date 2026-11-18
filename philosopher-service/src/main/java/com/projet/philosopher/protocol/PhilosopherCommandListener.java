@@ -41,17 +41,20 @@ public class PhilosopherCommandListener {
             return;   // commande adressée à un autre philosophe
         }
         String command;
+        long gen;
         try {
-            command = mapper.readTree(payload).path("command").asText("");
+            var json = mapper.readTree(payload);
+            command = json.path("command").asText("");
+            gen = json.path("gen").asLong(-1);   // -1 : RESET sans gen (ancien format)
         } catch (Exception e) {
             log.warn("[philosopher-service] philoId={} commande illisible : {}", myKey, payload);
             return;
         }
-        log.info("[philosopher-service] philoId={} commande={}", myKey, command);
+        log.info("[philosopher-service] philoId={} commande={} gen={}", myKey, command, gen);
         switch (command) {
             case "START" -> loop.startCommand();
             case "STOP" -> loop.stopCommand();
-            case "RESET" -> loop.resetCommand();
+            case "RESET" -> loop.resetCommand(gen);
             default -> log.warn("[philosopher-service] philoId={} commande inconnue : {}", myKey, command);
         }
     }

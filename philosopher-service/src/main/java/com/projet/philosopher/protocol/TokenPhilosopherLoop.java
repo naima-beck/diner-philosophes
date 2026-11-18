@@ -75,12 +75,24 @@ public class TokenPhilosopherLoop {
         }
     }
 
+    /** RESET sans génération (ancien format de commande) : réinitialise sans changer de génération. */
     public void resetCommand() {
+        resetCommand(-1);
+    }
+
+    /**
+     * RESET de génération newGen (fixée par le moniteur, CONTRACT.md 5.10).
+     * Un RESET déjà traité (même gen, Kafka peut livrer deux fois) ou plus ancien est ignoré.
+     */
+    public void resetCommand(long newGen) {
         synchronized (gate) {
+            if (newGen >= 0 && newGen <= protocol.generation()) {
+                return;
+            }
             running = false;
             generation++;
             peers.cancelPending();
-            protocol.reset();
+            protocol.reset(newGen >= 0 ? newGen : protocol.generation());
         }
     }
 

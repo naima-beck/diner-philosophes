@@ -8,4 +8,9 @@ public enum Command {
     public String toJson() {
         return "{\"command\":\"" + name() + "\"}";
     }
+
+    /** JSON d'un RESET avec sa génération (CONTRACT.md 5.10) : {"command":"RESET","gen":1731954000000} */
+    public String toJson(long gen) {
+        return "{\"command\":\"" + name() + "\",\"gen\":" + gen + "}";
+    }
 }

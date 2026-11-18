@@ -31,6 +31,7 @@ public final class TokenProtocol {
     private final Consumer<String> trace;
 
     private long clock;
+    private long gen;                                        // génération du dernier RESET (CONTRACT.md 5.10)
     private PhilosopherState state = PENSER;
     private RequestMessage myReq;                            // ma demande en cours, ts figé
     private final boolean[] held;                            // held[f] : je détiens le jeton de f
@@ -80,7 +81,7 @@ public final class TokenProtocol {
         }
         clock++;
         state = AVOIR_FAIM;
-        myReq = new RequestMessage(me, clock, wantedForks());   // ts figé jusqu'à la fin du repas
+        myReq = new RequestMessage(me, clock, wantedForks(), gen);   // ts figé jusqu'à la fin du repas
         known.put(me, myReq);
         events.emit("HUNGRY", clock, List.of());
         trace("event=REQUEST_BROADCAST ts=" + myReq.ts() + " forks=" + myReq.forks());
@@ -101,7 +102,7 @@ public final class TokenProtocol {
         known.remove(me);
         myReq = null;
         clock++;
-        ReleaseMessage release = new ReleaseMessage(me, finished.ts(), clock);
+        ReleaseMessage release = new ReleaseMessage(me, finished.ts(), clock, gen);
         for (int q = 1; q <= n; q++) {
             if (q != me) {
                 peers.sendRelease(q, release);
@@ -130,8 +131,17 @@ public final class TokenProtocol {
         return state == MANGER;
     }
 
-    /** RESET (CONTRACT.md 2.2) : horloge à 0, jetons remis à leur place de départ, tout oublié. À envoyer quand le système est au repos. */
+    /** RESET sans changer de génération (tests, ancien format de commande). */
     public synchronized void reset() {
+        reset(gen);
+    }
+
+    /**
+     * RESET (CONTRACT.md 2.2) : horloge à 0, jetons remis à leur place de départ, tout oublié.
+     * newGen : génération fixée par le moniteur ; les messages des générations précédentes seront ignorés.
+     */
+    public synchronized void reset(long newGen) {
+        gen = newGen;
         clock = 0;
         state = PENSER;
         myReq = null;
@@ -139,7 +149,11 @@ public final class TokenProtocol {
         lastDone.clear();
         initTokens();
         notifyAll();
-        trace("event=RESET");
+        trace("event=RESET gen=" + gen);
+    }
+
+    public synchronized long generation() {
+        return gen;
     }
 
     public synchronized PhilosopherState state() {
@@ -166,6 +180,9 @@ public final class TokenProtocol {
 
     public synchronized void onRequest(RequestMessage m) {
         checkRequest(m);
+        if (stale("REQUEST", m.from(), m.gen())) {
+            return;
+        }
         clock = Math.max(clock, m.ts()) + 1;
         if (m.ts() <= lastDone.getOrDefault(m.from(), 0L)) {
             trace("event=REQUEST_IGNORED reason=termine from=" + m.from() + " ts=" + m.ts());
@@ -191,6 +208,9 @@ public final class TokenProtocol {
         if (m.epoch() < 1 || m.ts() < 1) {
             throw new IllegalArgumentException("epoch et ts doivent être >= 1");
         }
+        if (stale("TOKEN", m.from(), m.gen())) {
+            return;
+        }
         clock = Math.max(clock, m.ts()) + 1;
         if (m.epoch() <= epoch[m.forkId()]) {
             trace("event=TOKEN_IGNORED reason=doublon fork=" + m.forkId() + " epoch=" + m.epoch());
@@ -203,7 +223,7 @@ public final class TokenProtocol {
             // On m'envoie un jeton alors que je ne demande rien : mon ancienne demande traîne chez l'expéditeur
             // (release perdue). On la lui annonce terminée, sinon deux "fantômes" pourraient se renvoyer le jeton sans fin.
             clock++;
-            peers.sendRelease(m.from(), new ReleaseMessage(me, lastDone.get(me), clock));
+            peers.sendRelease(m.from(), new ReleaseMessage(me, lastDone.get(me), clock, gen));
         }
         evaluate();
     }
@@ -214,6 +234,9 @@ public final class TokenProtocol {
         }
         if (m.reqTs() < 1 || m.ts() < 1) {
             throw new IllegalArgumentException("reqTs et ts doivent être >= 1");
+        }
+        if (stale("RELEASE", m.from(), m.gen())) {
+            return;
         }
         clock = Math.max(clock, m.ts()) + 1;
         lastDone.merge(m.from(), m.reqTs(), Math::max);
@@ -276,7 +299,7 @@ public final class TokenProtocol {
         epoch[f]++;
         clock++;
         trace("event=TOKEN_SENT fork=" + f + " to=" + to + " epoch=" + epoch[f]);
-        peers.sendToken(to, new TokenMessage(me, f, epoch[f], clock));
+        peers.sendToken(to, new TokenMessage(me, f, epoch[f], clock, gen));
     }
 
     private void broadcastRequest() {
@@ -285,6 +308,23 @@ public final class TokenProtocol {
                 peers.sendRequest(q, myReq);
             }
         }
+    }
+
+    /**
+     * Filtre de génération (CONTRACT.md 5.10), appliqué avant toute modification de l'état ou de l'horloge.
+     * Vrai si le message date d'avant mon dernier RESET : on l'ignore (réponse 202, l'expéditeur arrête d'insister).
+     * Message d'une génération plus récente : GenerationAheadException (409), il sera renvoyé plus tard.
+     */
+    private boolean stale(String kind, int from, long messageGen) {
+        if (messageGen < gen) {
+            trace("event=" + kind + "_IGNORED reason=ancienne_generation from=" + from + " gen=" + messageGen);
+            return true;
+        }
+        if (messageGen > gen) {
+            trace("event=" + kind + "_REFUSED reason=generation_en_avance from=" + from + " gen=" + messageGen);
+            throw new GenerationAheadException(messageGen, gen);
+        }
+        return false;
     }
 
     private void checkRequest(RequestMessage m) {
