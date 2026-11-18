@@ -17,13 +17,13 @@ class CommandPublisherTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void publish_envoieLeJsonDuContratSurLeBonTopic() {
+    void publish_envoieLeJsonDuContratSurLeBonTopicAvecLaCleAll() {
         KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
-        when(kafka.send(anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
 
         new CommandPublisher(kafka).publish(Command.START);
 
-        verify(kafka).send("philosopher-commands", "{\"command\":\"START\"}");
+        verify(kafka).send("philosopher-commands", "all", "{\"command\":\"START\"}");
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.projet.monitor.state.MonitorState;
 import com.projet.monitor.state.Roster;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -29,12 +30,15 @@ public class MonitorService {
 
     private final ObjectMapper mapper;
     private final SseHub hub;
-    private final MonitorState state = new MonitorState(Roster.defaultFive(), MAX_HISTORY);
+    private final MonitorState state;
     private final Object lock = new Object();
 
-    public MonitorService(ObjectMapper mapper, SseHub hub) {
+    public MonitorService(ObjectMapper mapper, SseHub hub,
+                          @Value("${monitor.philo-count}") int philoCount) {
         this.mapper = mapper;
         this.hub = hub;
+        this.state = new MonitorState(Roster.of(philoCount), MAX_HISTORY);
+        log.info("Moniteur prêt pour {} philosophes", philoCount);
     }
 
     public SseEmitter connect() {
