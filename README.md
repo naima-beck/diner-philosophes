@@ -45,7 +45,21 @@ docker --version
 
 ---
 
-## 4. Démarrage avec Docker Compose
+## 4. Services et ports
+
+| Service | Port | Rôle | Santé |
+|---|---|---|---|
+| `monitor-service` | 8080 | Moniteur + dashboard (http://localhost:8080) | `/actuator/health` |
+| `philosopher-0` à `philosopher-4` | 8081 | Philosophes (protocole à jetons) | `/actuator/health` |
+| `supervisor-service` | 8090 | Superviseur des fourchettes (sections 2 et 3) | `/actuator/health` |
+| `kafka` | 9092 (conteneurs), 29092 (depuis le Mac) | Événements et commandes | — |
+| `zookeeper` | 2181 (22181 depuis le Mac) | Utilisé par Kafka | — |
+
+Les variables d'environnement (`PHILO_ID`, `PHILO_COUNT`, `PEERS_URL_TEMPLATE`, `SUPERVISOR_URL`…) sont décrites dans `CONTRACT.md` §1.
+
+---
+
+## 5. Démarrage avec Docker Compose
 
 Avant toute chose, il faut lancer Docker Desktop.
 
@@ -60,18 +74,22 @@ Tout lancer (Kafka, ZooKeeper, moniteur, superviseur, 5 philosophes) :
 docker compose up -d --build
 ```
 
-Vérifier que tout tourne, puis suivre les logs (chaque ligne commence par `[nom-du-service]`) :
+Le premier démarrage est long (build Maven dans Docker, puis ~1 à 2 min de démarrage des JVM). Kafka doit passer `healthy` avant que les services démarrent :
 
 ```bash
-docker compose ps
-docker compose logs -f monitor-service
+docker compose ps                         # tous « Up », kafka « (healthy) »
+docker compose logs -f monitor-service    # chaque ligne commence par [nom-du-service]
 ```
+
+Ouvrir http://localhost:8080 et cliquer sur **Démarrer**.
 
 Vérifier qu'il n'y a jamais deux philosophes sur la même fourchette :
 
 ```bash
 docker compose logs monitor-service | grep VIOLATION_EXCLUSION_MUTUELLE   # aucune ligne = OK
 ```
+
+Le compteur `violations` est aussi visible sur le dashboard et dans `curl localhost:8080/api/snapshot`.
 
 Tout éteindre :
 
@@ -81,7 +99,7 @@ docker compose down
 
 ---
 
-## 5. Compilation et tests
+## 6. Compilation et tests
 
 Pour compiler l'intégralité des modules et exécuter les tests :
 
@@ -91,7 +109,7 @@ mvn clean verify
 
 ---
 
-## 6. Lancer le front depuis l'IDE
+## 7. Lancer le moniteur depuis l'IDE
 
 Démarrer seulement Kafka et ZooKeeper : `docker compose up -d kafka`
 
@@ -99,30 +117,55 @@ Puis clic droit sur `MonitorServiceApplication.java` > Run As > Java Application
 
 Dashboard : http://localhost:8080/ — santé : http://localhost:8080/actuator/health
 
+⚠️ Ce moniteur occupe le port 8080 : l'arrêter (bouton rouge dans Eclipse) avant de lancer le compose ou le `port-forward` Kubernetes.
+
 ---
 
-## 7. Déploiement Kubernetes (local)
+## 8. Déploiement Kubernetes (local, Docker Desktop)
 
-1. Construire les images (depuis la racine) :
+Activer Kubernetes dans Docker Desktop (Settings > Kubernetes), puis :
+
+1. Construire les 3 images (depuis la racine). Le compose leur donne déjà les bons noms :
    ```bash
-   docker build -t monitor-service:latest     -f monitor-service/Dockerfile .
-   docker build -t philosopher-service:latest -f philosopher-service/Dockerfile .
-   docker build -t supervisor-service:latest  -f supervisor-service/Dockerfile .
+   docker compose build
    ```
-2. Déployer : `kubectl apply -f k8s/diner-deployment.yaml`
-3. Attendre : `kubectl get pods -w` (tous `Running` et `1/1`)
-4. Accéder au dashboard : `kubectl port-forward svc/monitor-service 8080:8080`
-5. Tout supprimer : `kubectl delete -f k8s/diner-deployment.yaml`
+   ou une par une : `docker build -t monitor-service:latest -f monitor-service/Dockerfile .` (idem `philosopher-service`, `supervisor-service`). Le `.` final est obligatoire : le build a besoin du `pom.xml` racine.
+2. Arrêter le compose pour libérer la mémoire : `docker compose down`
+3. Déployer : `kubectl apply -f k8s/diner-deployment.yaml`
+4. Attendre que les 9 pods soient `1/1 Running` (2 à 5 min) : `kubectl get pods -w`
+5. Accéder au dashboard : `kubectl port-forward svc/monitor-service 8080:8080`, puis http://localhost:8080
+6. Tout supprimer : `kubectl delete -f k8s/diner-deployment.yaml`
 
-Avec Docker Desktop (Kubernetes activé), les images locales sont visibles directement (`imagePullPolicy: Never`). Avec kind : `kind load docker-image <image>:latest` avant l'étape 2.
+Après une modification du code : reconstruire l'image, puis `kubectl rollout restart deployment/monitor-service` (ou `statefulset/philosopher`, `deployment/supervisor-service`).
+
+Choix du manifeste :
+
+- **StatefulSet** pour les philosophes : noms stables `philosopher-0..4`, `PHILO_ID` déduit du nom du pod, service headless pour que chacun joigne ses pairs par DNS.
+- **startupProbe** : jusqu'à 5 min pour démarrer (JVM lentes), puis liveness et readiness via `/actuator/health/*`.
+- **`enableServiceLinks: false`** : sinon Kubernetes injecte `KAFKA_PORT=tcp://...`, que l'image Kafka prend pour sa config et refuse de démarrer.
+
+Avec kind au lieu de Docker Desktop : `kind load docker-image <image>:latest` avant l'étape 3.
 
 ---
 
-## 8. Intégration continue
+## 9. Intégration continue
 
-À chaque PR vers `main`, GitHub Actions :
+À chaque PR vers `main`, GitHub Actions (`.github/workflows/ci.yml`) :
 
-1. compile et lance tous les tests (`mvn verify`) ;
-2. construit les 3 images Docker ;
-3. les déploie dans un cluster Kubernetes jetable (kind) et vérifie que tous les pods démarrent ;
-4. sur `main` seulement : publie les images sur `ghcr.io` (GitHub Packages).
+1. **build-and-test** : compile et lance tous les tests (`mvn verify`) ;
+2. **docker-and-deploy** : construit les 3 images, les déploie dans un cluster Kubernetes jetable (kind), attend que tous les pods soient prêts et vérifie `/actuator/health` du moniteur ;
+3. sur `main` seulement : publie les images sur `ghcr.io/naima-beck/diner-<service>` (tags `latest` et le hash du commit).
+
+Si `docker-and-deploy` échoue, l'étape « En cas d'échec » affiche l'état des pods et leurs logs.
+
+---
+
+## 10. Dépannage
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| `dependency failed to start: container ...kafka` | Kafka pas encore prêt | Relancer `docker compose up -d` ; vérifier que Docker a assez de mémoire (6 Go conseillés) |
+| `START` renvoie 500, philosophes figés en `PENSER` | Un moniteur lancé depuis Eclipse occupe le port 8080 et ne voit pas Kafka | Arrêter le moniteur Eclipse |
+| Pods Kubernetes qui redémarrent (`RESTARTS` > 0) | Machine trop chargée (compose encore lancé ?) | `docker compose down`, puis `kubectl get pods -w` |
+| `ErrImageNeverPull` | Image absente en local | `docker compose build` (étape 1 du §8) |
+| `docker build` échoue sur le `pom.xml` parent | Build lancé depuis le dossier du service | Lancer depuis la racine avec `-f <service>/Dockerfile .` |
