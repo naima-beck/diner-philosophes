@@ -1,5 +1,7 @@
 package com.projet.philosopher.protocol;
 
+import com.projet.philosopher.PhilosopherMode;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -14,7 +16,7 @@ import java.util.Map;
 /** Routes /protocol/* (CONTRACT.md 5.4). Réponse 202 immédiate : le traitement est court et sans appel réseau bloquant. */
 @RestController
 @RequestMapping("/protocol")
-@ConditionalOnProperty(name = "philosopher.protocol.enabled", havingValue = "true")
+@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.TOKEN, matchIfMissing = true)
 public class ProtocolController {
 
     private final TokenProtocol protocol;

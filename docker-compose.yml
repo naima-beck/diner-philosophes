@@ -10,7 +10,7 @@ x-philosopher: &philosopher
     SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     PHILO_COUNT: "5"
     PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
-    PHILOSOPHER_PROTOCOL_ENABLED: "true"
+    PHILOSOPHER_MODE: "token"   # free | supervisor | supervisor-lock | token | zookeeper (CONTRACT.md §1)
     SUPERVISOR_URL: "http://supervisor-service:8090"
 
 services:
