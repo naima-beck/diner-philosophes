@@ -47,6 +47,7 @@ services:
   # Lancer avec : docker compose up -d --build monitor-service
   # (Kafka + Zookeeper démarrent automatiquement avant lui)
   monitor-service:
+    image: monitor-service:latest   # même nom que dans k8s/diner-deployment.yaml
     build:
       context: .
       dockerfile: monitor-service/Dockerfile
@@ -62,6 +63,7 @@ services:
       MONITOR_FAKE_PHILOSOPHERS_ENABLED: "false"
 
   supervisor-service:
+    image: supervisor-service:latest   # même nom que dans k8s/diner-deployment.yaml
     build:
       context: .
       dockerfile: supervisor-service/Dockerfile
