@@ -14,7 +14,10 @@ import org.springframework.stereotype.Component;
 /**
  * Reçoit START / STOP / RESET sur "philosopher-commands" (CONTRACT.md 2.2).
  * Chaque philosophe a son propre groupe Kafka : tous reçoivent toutes les commandes.
- * "latest" : on ignore les vieilles commandes restées dans le topic.
+ * "earliest" ne joue qu'au tout premier démarrage d'un philosophe (groupe Kafka sans offset enregistré) ;
+ * ensuite il reprend là où il s'était arrêté. Avec "latest", une commande publiée pendant que le philosophe
+ * se connectait à Kafka était perdue : sur un déploiement neuf, le premier START restait sans effet.
+ * Rejouer l'historique est sans danger : la dernière commande l'emporte, et un RESET déjà vu est ignoré (gen).
  */
 @Component
 @ConditionalOnProperty(name = "philosopher.protocol.enabled", havingValue = "true")
@@ -34,7 +37,7 @@ public class PhilosopherCommandListener {
 
     @KafkaListener(topics = "philosopher-commands",
             groupId = "philosopher-${philo.id:1}",
-            properties = "auto.offset.reset=latest")
+            properties = "auto.offset.reset=earliest")
     public void onCommand(@Payload String payload,
                           @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key) {
         if (key != null && !key.equals("all") && !key.equals(myKey)) {
