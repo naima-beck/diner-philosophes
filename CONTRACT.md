@@ -71,13 +71,16 @@ Règles :
 
 ```json
 { "command": "START" }
+{ "command": "RESET", "gen": 1763491200000 }
 ```
 
 | `command` | Effet attendu |
 |---|---|
 | `START` | Démarre (ou reprend) la boucle penser, avoir faim, manger |
 | `STOP` | Suspend après le repas en cours (ne coupe jamais un philosophe qui mange) |
-| `RESET` | Arrête, remet l'horloge à 0, libère les fourchettes, renvoie à l'état `PENSER` |
+| `RESET` | Arrête, remet l'horloge à 0, libère les fourchettes, renvoie à l'état `PENSER`. Porte `gen` (voir 5.10) |
+
+`gen` n'existe que sur `RESET`. Il est fixé par le **monitor-service** : heure du RESET en millisecondes, forcée strictement croissante. Un `RESET` dont le `gen` est inférieur ou égal à celui déjà traité est ignoré (Kafka peut livrer deux fois).
 
 ## 3. monitor-service vers navigateur (SSE)
 
@@ -166,13 +169,13 @@ Horloge : chaque message **envoyé** fait `clock = clock + 1` puis porte `ts = c
 
 ### 5.4 Routes
 
-Toutes répondent `202` tout de suite (le traitement se fait ensuite, sous verrou local). `400` si le corps est invalide.
+Toutes répondent `202` tout de suite (le traitement se fait ensuite, sous verrou local). `400` si le corps est invalide. `409` si le message a un `gen` plus récent que celui du destinataire (voir 5.10). Les trois messages portent `gen` (absent = `0`).
 
 | Méthode | Route | Corps | Rôle |
 |---|---|---|---|
-| POST | `/protocol/request` | `{ "from": 2, "ts": 17, "forks": [0, 1] }` | Diffusion d'une demande à tous les autres |
-| POST | `/protocol/token` | `{ "from": 3, "forkId": 0, "epoch": 4, "ts": 21 }` | Transfert du jeton de `forkId` au philosophe appelé |
-| POST | `/protocol/release` | `{ "from": 2, "reqTs": 17, "ts": 30 }` | Diffusion de fin de repas : la demande `(from, reqTs)` est terminée, tout le monde l'oublie |
+| POST | `/protocol/request` | `{ "from": 2, "ts": 17, "forks": [0, 1], "gen": 5 }` | Diffusion d'une demande à tous les autres |
+| POST | `/protocol/token` | `{ "from": 3, "forkId": 0, "epoch": 4, "ts": 21, "gen": 5 }` | Transfert du jeton de `forkId` au philosophe appelé |
+| POST | `/protocol/release` | `{ "from": 2, "reqTs": 17, "ts": 30, "gen": 5 }` | Diffusion de fin de repas : la demande `(from, reqTs)` est terminée, tout le monde l'oublie |
 | GET | `/protocol/state` | | `{ "philoId", "clock", "state", "myReq", "tokens", "epochs", "known" }` (debug et tests) |
 
 Une demande, un jeton ou une fin de repas reçus **deux fois** ne changent rien (idempotence, voir 5.5). Identifiants : demande et release = `(from, ts)` ; jeton = `(forkId, epoch)`.
@@ -274,9 +277,23 @@ finDeRepas():
 - Jamais deux `EATING` avec la même fourchette dans les événements Kafka (le moniteur le signale par `VIOLATION_EXCLUSION_MUTUELLE`).
 - Pair lent ou indisponible : retransmission, pas de blocage des autres philosophes.
 
-### 5.10 Points à valider par B
+### 5.10 Génération (`gen`) et `RESET`
 
-- **`RESET` :** les messages encore en vol d'avant le `RESET` doivent être ignorés. Proposition : un champ `gen` (génération) incrémenté à chaque `RESET`, présent dans chaque message du protocole.
+**Problème :** un jeton envoyé juste avant un `RESET` peut arriver juste après. Le destinataire, qui a déjà remis ses jetons à leur place de départ, en aurait alors un en trop : deux philosophes croiraient détenir la même fourchette.
+
+**Règle :** chaque philosophe garde `gen`, le numéro du dernier `RESET` traité (`0` au démarrage). Il le met dans chaque message qu'il envoie. À la réception, **avant toute autre chose** (même l'horloge) :
+
+| `gen` du message | Réaction | Réponse |
+|---|---|---|
+| plus petit que le mien | message d'avant le `RESET` : ignoré | `202` (l'expéditeur arrête de l'envoyer) |
+| égal | traitement normal | `202` |
+| plus grand | l'expéditeur a déjà reçu un `RESET` que je n'ai pas encore traité | `409` : il réessaie (5.6), le message passera après mon `RESET` |
+
+**Pourquoi le moniteur fixe `gen` :** si chaque philosophe comptait ses `RESET` lui-même, un philosophe redémarré repartirait à 0 et serait désynchronisé pour toujours. Avec l'heure du `RESET` fixée par le moniteur, tout le monde a le même `gen`, même après un redémarrage du moniteur.
+
+**Limite :** un philosophe redémarré a `gen = 0` jusqu'au prochain `RESET` : ses messages sont ignorés par les autres. Après le redémarrage d'un philosophe, faire `RESET` (ses jetons sont de toute façon perdus, voir 5.6).
+
+### 5.11 Points encore ouverts
 - Délais de retransmission (2 s, 5 s) à ajuster selon les tests.
 - Besoin éventuel d'un champ `to` dans `/protocol/token` si le routage change.
 
@@ -307,6 +324,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.1` (1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.2` (1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).

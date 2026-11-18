@@ -46,6 +46,12 @@ public class ProtocolController {
         return protocol.view();
     }
 
+    /** Génération en avance : je n'ai pas encore traité le RESET. 409, l'expéditeur réessaiera (CONTRACT.md 5.10). */
+    @ExceptionHandler(GenerationAheadException.class)
+    public ResponseEntity<Map<String, String>> ahead(GenerationAheadException e) {
+        return ResponseEntity.status(409).body(Map.of("error", String.valueOf(e.getMessage())));
+    }
+
     /** Message invalide : 400 (CONTRACT.md section 7). */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> invalid(IllegalArgumentException e) {
