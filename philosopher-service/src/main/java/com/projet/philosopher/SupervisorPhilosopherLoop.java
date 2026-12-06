@@ -24,6 +24,8 @@ import java.util.concurrent.ThreadLocalRandom;
  *  - supervisor-lock (§3.1, §3.2) : demande les deux fourchettes en une seule opération
  *    (/forks/acquire-both, tout ou rien). Un philosophe ne tient jamais une seule fourchette :
  *    l'attente circulaire est impossible, donc pas d'interblocage.
+ *  - zookeeper (§3.4) : même boucle que supervisor-lock, mais les fourchettes sont des verrous
+ *    ZooKeeper (ZooKeeperForkClient), pris dans un ordre fixe (la plus petite d'abord).
  *
  * Fourchettes : ForkAssignment.forksOf(philoId, N), la même convention que partout (contrat §1).
  *
@@ -36,7 +38,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * remet son propre état à zéro au même moment.
  */
 @Component
-@ConditionalOnExpression(PhilosopherMode.SUPERVISOR_MODES)
+@ConditionalOnExpression(PhilosopherMode.FORK_MANAGER_MODES)
 public class SupervisorPhilosopherLoop {
 
     private static final Logger log = LoggerFactory.getLogger(SupervisorPhilosopherLoop.class);
@@ -83,12 +85,12 @@ public class SupervisorPhilosopherLoop {
             @Value("${philosopher.eat.min-ms:800}") long eatMinMs,
             @Value("${philosopher.eat.max-ms:2000}") long eatMaxMs,
             @Value("${philosopher.supervisor.between-forks-ms:1000}") long betweenForksMs) {
-        this(philoId, philoCount, PhilosopherMode.SUPERVISOR_LOCK.equals(mode.value()), events, supervisor,
+        this(philoId, philoCount, !PhilosopherMode.SUPERVISOR.equals(mode.value()), events, supervisor,
                 thinkMinMs, thinkMaxMs, eatMinMs, eatMaxMs, betweenForksMs);
     }
 
     /**
-     * @param atomic         true = supervisor-lock (acquire-both) ; false = supervisor (une fourchette puis l'autre)
+     * @param atomic         true = supervisor-lock ou zookeeper (acquireBoth) ; false = supervisor (une fourchette puis l'autre)
      * @param betweenForksMs mode naïf seulement : pause entre la 1re et la 2de fourchette. Elle élargit la
      *                       fenêtre où chacun tient une seule fourchette, pour que l'interblocage arrive vite
      *                       pendant une démonstration. Avec 0, il arrive quand même, mais plus rarement.
@@ -113,8 +115,8 @@ public class SupervisorPhilosopherLoop {
         thread = new Thread(this::loop, "supervisor-philo-" + philoId);
         thread.setDaemon(true);
         thread.start();
-        log.info("[philosopher-service] philoId={} mode={} fourchettes={}",
-                philoId, atomic ? PhilosopherMode.SUPERVISOR_LOCK : PhilosopherMode.SUPERVISOR, forks);
+        log.info("[philosopher-service] philoId={} gestionnaire={} acquisition={} fourchettes={}",
+                philoId, supervisor.getClass().getSimpleName(), atomic ? "les deux" : "une puis l'autre", forks);
     }
 
     @PreDestroy

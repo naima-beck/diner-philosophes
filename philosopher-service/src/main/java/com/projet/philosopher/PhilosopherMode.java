@@ -33,9 +33,16 @@ public class PhilosopherMode {
     public static final String ZOOKEEPER = "zookeeper";
 
     /**
-     * Condition des beans communs aux deux modes superviseur (§2 et §3.2) :
-     * {@code @ConditionalOnExpression(PhilosopherMode.SUPERVISOR_MODES)}.
+     * Condition des beans communs aux modes qui passent par un gestionnaire de fourchettes :
+     * supervisor (§2), supervisor-lock (§3.1, §3.2) et zookeeper (§3.4). Ils partagent la même boucle
+     * (SupervisorPhilosopherLoop) ; seul le gestionnaire change (superviseur HTTP ou verrous ZooKeeper).
+     * {@code @ConditionalOnExpression(PhilosopherMode.FORK_MANAGER_MODES)}.
      */
+    public static final String FORK_MANAGER_MODES =
+            "'${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR + "' or '${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR_LOCK
+                    + "' or '${" + PROPERTY + ":" + TOKEN + "}' == '" + ZOOKEEPER + "'";
+
+    /** Les deux modes du superviseur HTTP (§2, §3). */
     public static final String SUPERVISOR_MODES =
             "'${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR + "' or '${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR_LOCK + "'";
 
