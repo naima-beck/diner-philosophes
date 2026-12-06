@@ -139,12 +139,32 @@ class TokenProtocolMockitoTest {
 
         p1.finishMeal();
 
+        // DONE, puis attente que Kafka l'ait reçu, puis seulement cession du jeton (sinon fausse violation au moniteur)
         InOrder order = inOrder(events, peers);
         order.verify(events).emit(eq("DONE"), anyLong(), eq(List.of()));
+        order.verify(events).awaitDelivered();
         order.verify(peers).sendToken(eq(2), argThat(t -> t.forkId() == 0));
         for (int q = 2; q <= 5; q++) {
             verify(peers).sendRelease(eq(q), argThat(r -> r.from() == 1 && r.reqTs() == 1));
         }
+        assertEquals(PENSER, p1.state());
+    }
+
+    @Test
+    void resetPendantLAttenteDeKafka_neCedeRienDeuxFois() {
+        p1.becomeHungry();
+        p1.onToken(new TokenMessage(5, 4, 1, 3));
+        p1.onRequest(new RequestMessage(2, 20, List.of(0, 1)));
+        org.mockito.Mockito.doAnswer(inv -> {
+            p1.reset(1);                     // RESET reçu pendant que le DONE part vers Kafka
+            return null;
+        }).when(events).awaitDelivered();
+
+        p1.finishMeal();
+
+        verify(peers, never()).sendToken(anyInt(), any());
+        verify(peers, never()).sendRelease(anyInt(), any());
+        assertEquals(List.of(0), p1.view().tokens());
         assertEquals(PENSER, p1.state());
     }
 

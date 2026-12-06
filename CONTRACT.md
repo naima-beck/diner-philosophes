@@ -79,7 +79,7 @@ La clé `philoId` garantit que les événements d'un même philosophe restent **
 
 Règles :
 - Cycle strict par philosophe : `HUNGRY` puis `EATING` puis `DONE` puis `HUNGRY`... En mode `supervisor`, `HUNGRY` peut être émis deux fois de suite (avant puis après la 1re fourchette) : le moniteur garde l'heure du premier pour mesurer l'attente.
-- Un philosophe publie `DONE` **avant** de rendre ses fourchettes : un voisin ne peut pas annoncer `EATING` avec une fourchette encore déclarée par lui.
+- Un philosophe publie `DONE` **avant** de rendre ses fourchettes, et attend que Kafka l'ait reçu (dans tous les modes, jetons compris) : un voisin ne peut pas annoncer `EATING` avec une fourchette encore déclarée par lui.
 - `EATING` n'est émis que lorsque le philosophe détient bien ses deux fourchettes.
 - **Pourquoi `heldForks` et pas l'état global ?** Un philosophe d'un système distribué ne connaît pas l'état des autres. Le **monitor-service** reconstruit l'état global des fourchettes à partir des `heldForks` de chacun, puis l'envoie au navigateur au format ci-dessous (section 3).
 - Si deux philosophes déclarent la même fourchette en même temps, le moniteur doit le signaler dans ses logs (`VIOLATION_EXCLUSION_MUTUELLE`). C'est un excellent contrôle automatique pour les tests de concurrence.
