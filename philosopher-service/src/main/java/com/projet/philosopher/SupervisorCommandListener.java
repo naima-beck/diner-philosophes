@@ -12,7 +12,7 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnExpression(PhilosopherMode.SUPERVISOR_MODES)
+@ConditionalOnExpression(PhilosopherMode.FORK_MANAGER_MODES)
 public class SupervisorCommandListener {
 
     private static final Logger log = LoggerFactory.getLogger(SupervisorCommandListener.class);
