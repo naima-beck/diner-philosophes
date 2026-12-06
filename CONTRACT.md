@@ -1,7 +1,7 @@
 # CONTRACT.md : contrat d'interface du projet
 
 > Ce document est la référence commune. Toute modification passe par une pull request relue par les 3 membres.
-> Les sections marquées **[À VALIDER B]** sont une proposition de départ : le responsable du protocole distribué (bloc B) peut les ajuster, à condition de prévenir les autres.
+> Les sections marquées **[À VALIDER C]** sont une proposition de départ : leur responsable peut les ajuster, à condition de prévenir les autres. La section 5 (protocole à jetons) a été relue et validée par les tests (`docs/analyse-tests.md`).
 
 ## 1. Vocabulaire et conventions
 
@@ -164,7 +164,7 @@ Même boucle de philosophe que `supervisor-lock` (mêmes événements Kafka, mê
 - Attente maximale de 300 ms par tentative ; la boucle réessaie, ce qui laisse un `RESET` être pris en compte vite.
 - **Limite** : un philosophe figé plus longtemps que sa session (machine saturée) perd ses verrous sans le savoir ; un autre peut alors prendre la même fourchette. Observé une fois sous Docker avec une charge de 20 et une session de 10 s. Log `SESSION_PERDUE`. La parade complète serait un jeton de clôture (fencing token).
 
-## 5. Section 3.3 : protocole à jetons **[À VALIDER B]**
+## 5. Section 3.3 : protocole à jetons
 
 ### 5.1 Nom et principe
 
@@ -299,7 +299,7 @@ finDeRepas():
 3. Fin du repas de P1 : `F0` va à P2 (plus petite demande), `F2` va à P3. P2 a `F0` et `F1` : il mange.
 4. Fin du repas de P2 : `F1` va à P3. P3 a `F1` et `F2` : il mange. Ordre `P1, P2, P3` : le plus ancien passe d'abord et personne ne reste bloqué.
 
-### 5.9 Ce que les tests (bloc B / Antonin) doivent vérifier
+### 5.9 Ce que les tests vérifient (correspondance point par point : `docs/analyse-tests.md` §2)
 
 - `request` reçue deux fois, ou en retard (`ts <= lastDone`) : rien ne change. `token` avec `epoch` déjà vu : ignoré.
 - Détenteur de jeton qui pense : cède immédiatement à la plus petite demande. Détenteur qui mange : ne cède pas, et cède à la fin du repas.
