@@ -1,6 +1,6 @@
-# Mode des philosophes, un seul endroit à changer : free | supervisor | supervisor-lock | token | zookeeper
-# (CONTRACT.md §1). Le moniteur le lit aussi : en mode free, manger sans fourchette n'est pas une violation.
-x-mode: &mode "token"
+# Mode des philosophes : free | supervisor | supervisor-lock | token | zookeeper (CONTRACT.md §1).
+# Par défaut token ; pour changer : PHILOSOPHER_MODE=supervisor docker compose up -d (le moniteur suit aussi).
+x-mode: &mode "${PHILOSOPHER_MODE:-token}"
 
 x-philosopher: &philosopher
   image: philosopher-service:latest
@@ -76,6 +76,8 @@ services:
       - "8090:8090"
     environment:
       PHILO_COUNT: "5"
+      # §3.1 : SUPERVISOR_LOCK=false retire le verrou (une fourchette peut être accordée deux fois)
+      SUPERVISOR_LOCK: ${SUPERVISOR_LOCK:-true}
 
   philosopher-0:
     <<: *philosopher
