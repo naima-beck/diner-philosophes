@@ -1,6 +1,5 @@
 package com.projet.philosopher;
 
-import com.projet.philosopher.protocol.KafkaProtocolEvents;
 import com.projet.philosopher.protocol.ProtocolEvents;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -10,8 +9,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 @Component
 @ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.FREE)
@@ -24,15 +21,17 @@ public class FreePhilosopherLoop implements Runnable {
     private final long eatMinMs;
     private final long eatMaxMs;
 
-    private final AtomicBoolean running = new AtomicBoolean(false);
-    private final AtomicBoolean alive = new AtomicBoolean(true);
-    private final AtomicLong clock = new AtomicLong(0);
-    private final AtomicLong lastGen = new AtomicLong(0);
+    private final Object gate = new Object();   // protège running, generation, lastGen, clock
+    private boolean running;
+    private int generation;
+    private long lastGen;
+    private long clock;
+    private volatile boolean alive = true;
     private Thread worker;
 
     public FreePhilosopherLoop(
             @Value("${philo.id:1}") int philoId,
-            KafkaProtocolEvents events,
+            ProtocolEvents events,
             @Value("${philosopher.think.min-ms:800}") long thinkMinMs,
             @Value("${philosopher.think.max-ms:2000}") long thinkMaxMs,
             @Value("${philosopher.eat.min-ms:800}") long eatMinMs,
@@ -54,59 +53,108 @@ public class FreePhilosopherLoop implements Runnable {
 
     @PreDestroy
     public void shutdown() {
-        alive.set(false);
-        if (worker != null) worker.interrupt();
+        synchronized (gate) {
+            alive = false;
+            generation++;
+            gate.notifyAll();
+        }
     }
 
     public void startCommand() {
-        running.set(true);
+        synchronized (gate) {
+            running = true;
+            gate.notifyAll();
+        }
     }
 
+    /** Suspend après le repas en cours. */
     public void stopCommand() {
-        running.set(false);
+        synchronized (gate) {
+            running = false;
+        }
     }
 
+    /**
+     * RESET : arrête tout, même un repas, et remet l'horloge à 0. Un gen déjà vu est ignoré.
+     * Réveil par notifyAll et pas par Thread.interrupt() : un thread interrompu au mauvais moment
+     * ne peut plus charger de classes depuis le jar Spring Boot et meurt.
+     */
     public void resetCommand(long gen) {
-        if (gen > 0 && gen <= lastGen.get()) return; // RESET déjà traité
-        if (gen > 0) lastGen.set(gen);
-        running.set(false);
-        clock.set(0);
-        if (worker != null) worker.interrupt();
+        synchronized (gate) {
+            if (gen > 0 && gen <= lastGen) return;
+            if (gen > 0) lastGen = gen;
+            running = false;
+            generation++;
+            clock = 0;
+            gate.notifyAll();
+        }
     }
 
     @Override
     public void run() {
-        while (alive.get()) {
-            try {
-                if (!running.get()) {
-                    Thread.sleep(100);
-                    continue;
+        while (alive) {
+            int gen;
+            synchronized (gate) {
+                while (!running && alive) {
+                    try {
+                        gate.wait();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
                 }
-                // 1. PENSER (durée aléatoire)
-                sleepRandom(thinkMinMs, thinkMaxMs);
-                if (!running.get()) continue;
-
-                // 2. AVOIR FAIM (aucune fourchette demandée en mode FREE)
-                long cHungry = clock.incrementAndGet();
-                events.emit("HUNGRY", cHungry, List.of());
-
-                // 3. MANGER immédiatement (heldForks vide car aucune fourchette partagée en §1)
-                long cEating = clock.incrementAndGet();
-                events.emit("EATING", cEating, List.of());
-                sleepRandom(eatMinMs, eatMaxMs);
-
-                // 4. FIN DU REPAS -> retour à PENSER (ne coupe jamais un repas avant DONE)
-                long cDone = clock.incrementAndGet();
-                events.emit("DONE", cDone, List.of());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                if (!alive.get()) break;
+                if (!alive) return;
+                gen = generation;
+            }
+            try {
+                // 1. PENSER (durée aléatoire) ; un STOP pendant la réflexion empêche d'avoir faim
+                if (!pause(gen, random(thinkMinMs, thinkMaxMs))) continue;
+                synchronized (gate) {
+                    if (!running) continue;
+                }
+                // 2. AVOIR FAIM (aucune fourchette à demander en mode FREE)
+                if (!emit(gen, "HUNGRY")) continue;
+                // 3. MANGER tout de suite : heldForks vide, aucune fourchette partagée en §1
+                if (!emit(gen, "EATING")) continue;
+                if (!pause(gen, random(eatMinMs, eatMaxMs))) continue;   // RESET pendant le repas : pas de DONE
+                // 4. FIN DU REPAS, retour à PENSER (un STOP ne coupe jamais un repas avant DONE)
+                emit(gen, "DONE");
+            } catch (Throwable t) {
+                // Ne jamais laisser mourir la boucle
+                org.slf4j.LoggerFactory.getLogger(FreePhilosopherLoop.class)
+                        .error("[philosopher-service] philoId={} erreur dans la boucle", philoId, t);
             }
         }
     }
 
-    private void sleepRandom(long min, long max) throws InterruptedException {
-        long delay = (max <= min) ? min : ThreadLocalRandom.current().nextLong(min, max + 1);
-        Thread.sleep(delay);
+    /** Publie l'événement si aucun RESET n'est passé entre-temps. */
+    private boolean emit(int gen, String event) {
+        long c;
+        synchronized (gate) {
+            if (generation != gen) return false;
+            c = ++clock;
+        }
+        events.emit(event, c, List.of());
+        return true;
+    }
+
+    /** Attend ms millisecondes ; renvoie false si un RESET a interrompu l'attente. */
+    private boolean pause(int gen, long ms) {
+        long deadline = System.currentTimeMillis() + ms;
+        synchronized (gate) {
+            while (generation == gen) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) return true;
+                try {
+                    gate.wait(left);
+                } catch (InterruptedException e) {
+                    return false;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static long random(long min, long max) {
+        return max <= min ? min : ThreadLocalRandom.current().nextLong(min, max + 1);
     }
 }

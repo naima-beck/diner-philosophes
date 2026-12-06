@@ -24,6 +24,10 @@ export function mountStatsPanel(slot) {
           ${kpiCard('eating', 'En train de manger', '0 / 5', 'text-slate-900')}
           ${kpiCard('forks', 'Fourchettes prises', '0 / 5', 'text-indigo-600')}
         </div>
+        <div data-stat="violations-card" class="mt-2.5 p-3 rounded-xl border bg-emerald-50 border-emerald-200 flex items-center justify-between">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Violations d'exclusion mutuelle</span>
+          <span data-stat="violations" class="text-2xl font-bold text-emerald-600">0</span>
+        </div>
       </div>
 
       <div class="border-t border-slate-100 pt-3 flex-1 flex flex-col min-h-0">
@@ -37,6 +41,8 @@ export function mountStatsPanel(slot) {
   const wait = slot.querySelector('[data-stat="wait"]');
   const eating = slot.querySelector('[data-stat="eating"]');
   const forks = slot.querySelector('[data-stat="forks"]');
+  const violations = slot.querySelector('[data-stat="violations"]');
+  const violationsCard = slot.querySelector('[data-stat="violations-card"]');
   const perPhilo = slot.querySelector('[data-stat="per-philo"]');
 
   return {
@@ -51,6 +57,13 @@ export function mountStatsPanel(slot) {
 
         const busyForks = forkList.filter((f) => f && f.holder != null).length;
         forks.textContent = `${busyForks} / ${forkList.length || 5}`;
+
+        // Doit rester à 0 : en vert si c'est le cas, en rouge sinon (compteur du moniteur, CONTRACT.md §3)
+        const v = stats.violations ?? 0;
+        violations.textContent = String(v);
+        violations.className = `text-2xl font-bold ${v === 0 ? 'text-emerald-600' : 'text-red-600'}`;
+        violationsCard.className = `mt-2.5 p-3 rounded-xl border flex items-center justify-between ${
+          v === 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`;
 
         const mealsById = {};
         for (const entry of history) {

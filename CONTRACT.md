@@ -37,10 +37,14 @@ Valeurs de `PHILOSOPHER_MODE` :
 | Valeur | Section du sujet | Comportement | Responsable |
 |---|---|---|---|
 | `free` | §1 | Philosophes gâtés : aucune fourchette partagée, tous peuvent manger en même temps | Axelle |
-| `supervisor` | §2 | Demande ses fourchettes une par une au superviseur (`/forks/{id}/acquire`) | Axelle |
-| `supervisor-lock` | §3.1, §3.2 | Demande les deux fourchettes d'un coup, tout ou rien (`/forks/acquire-both`) | Axelle |
+| `supervisor` | §2 | Superviseur naïf : demande sa fourchette de droite, la garde, puis celle de gauche (`/forks/{id}/acquire`). Peut se bloquer | Axelle |
+| `supervisor-lock` | §3.1, §3.2 | Demande les deux fourchettes d'un coup, tout ou rien (`/forks/acquire-both`). Ne se bloque jamais | Axelle |
 | `token` | §3.3 | Protocole à jetons entre philosophes (§5 de ce contrat) | Naïma |
 | `zookeeper` | §3.4 | Verrou distribué ZooKeeper / Curator | Antonin |
+
+Le **moniteur lit aussi `PHILOSOPHER_MODE`** : en mode `free`, un `EATING` sans fourchette n'est pas une violation. Dans `docker-compose.yml`, le mode se règle à un seul endroit (`x-mode`) ; en Kubernetes, dans la ConfigMap `diner-config`.
+
+En mode `supervisor`, `PHILOSOPHER_SUPERVISOR_BETWEEN_FORKS_MS` (défaut `1000`) fixe la pause entre la 1re et la 2de fourchette. Elle élargit la fenêtre où chacun tient une seule fourchette, pour que l'interblocage arrive vite pendant une démonstration.
 
 Dans le code, chaque mode active ses beans avec `@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.FREE)` (constantes dans `PhilosopherMode.java`). Un mode apporte tout ce dont il a besoin : sa boucle, son écoute des commandes START / STOP / RESET (§2.2), ses routes. Tous les modes publient les mêmes événements (§2.1) : le moniteur et le dashboard fonctionnent sans changement.
 
@@ -71,10 +75,11 @@ La clé `philoId` garantit que les événements d'un même philosophe restent **
 | `event` | string | oui | `HUNGRY`, `EATING` ou `DONE` |
 | `clock` | int | oui | Incrémentée à chaque événement émis (et à chaque réception de message, règle de Lamport) |
 | `timestamp` | string | oui | UTC, ISO 8601 avec millisecondes |
-| `heldForks` | int[] | oui | Fourchettes **détenues par ce philosophe** juste après l'événement. `[]` pour `HUNGRY` et `DONE`, deux valeurs pour `EATING` |
+| `heldForks` | int[] | oui | Fourchettes **détenues par ce philosophe** juste après l'événement. `[]` pour `HUNGRY` et `DONE`, deux valeurs pour `EATING`. Exceptions : `[]` pour `EATING` en mode `free` ; en mode `supervisor`, un second `HUNGRY` porte la 1re fourchette obtenue |
 
 Règles :
-- Cycle strict par philosophe : `HUNGRY` puis `EATING` puis `DONE` puis `HUNGRY`...
+- Cycle strict par philosophe : `HUNGRY` puis `EATING` puis `DONE` puis `HUNGRY`... En mode `supervisor`, `HUNGRY` peut être émis deux fois de suite (avant puis après la 1re fourchette) : le moniteur garde l'heure du premier pour mesurer l'attente.
+- Un philosophe publie `DONE` **avant** de rendre ses fourchettes : un voisin ne peut pas annoncer `EATING` avec une fourchette encore déclarée par lui.
 - `EATING` n'est émis que lorsque le philosophe détient bien ses deux fourchettes.
 - **Pourquoi `heldForks` et pas l'état global ?** Un philosophe d'un système distribué ne connaît pas l'état des autres. Le **monitor-service** reconstruit l'état global des fourchettes à partir des `heldForks` de chacun, puis l'envoie au navigateur au format ci-dessous (section 3).
 - Si deux philosophes déclarent la même fourchette en même temps, le moniteur doit le signaler dans ses logs (`VIOLATION_EXCLUSION_MUTUELLE`). C'est un excellent contrôle automatique pour les tests de concurrence.
@@ -138,12 +143,12 @@ Le superviseur détient l'état des N fourchettes. Les philosophes l'interrogent
 
 | Méthode | Route | Corps | Réponse |
 |---|---|---|---|
-| POST | `/forks/{forkId}/acquire` | `{ "philoId": 2 }` | `200 {"granted": true}` ou `409 {"granted": false, "holder": 3}` |
+| POST | `/forks/{forkId}/acquire` | `{ "philoId": 2 }` | `200 {"granted": true}` ou `409 {"granted": false, "holder": 3}` ; `400` si `forkId` hors de `0..N-1` |
 | POST | `/forks/{forkId}/release` | `{ "philoId": 2 }` | `200` ; `403` si ce philosophe n'est pas le détenteur |
-| POST | `/forks/acquire-both` | `{ "philoId": 2, "forks": [1, 2] }` | `200 {"granted": true}` ou `409` (**tout ou rien**, pour la version avec verrou 3.2) |
+| POST | `/forks/acquire-both` | `{ "philoId": 2, "forks": [1, 2] }` | `200 {"granted": true}` ou `409 {"granted": false, "holder": 3}` (**tout ou rien**, pour la version avec verrou 3.2) ; `400` si `forks` n'a pas deux valeurs distinctes de `0..N-1` |
 | GET | `/forks` | | `[{ "id": 0, "holder": 2 }, ...]` |
 
-Les philosophes de cette phase publient les mêmes événements Kafka que partout ailleurs (section 2.1).
+Les philosophes de cette phase publient les mêmes événements Kafka que partout ailleurs (section 2.1). Toutes les routes sont exécutées sous `synchronized` : vérifier puis réserver se fait sans qu'une autre requête puisse s'intercaler. Sur `RESET`, chaque philosophe rend lui-même ses fourchettes ; le superviseur n'écoute pas Kafka.
 
 ## 5. Section 3.3 : protocole à jetons **[À VALIDER B]**
 
@@ -318,12 +323,15 @@ Il n'y a **pas de service dédié** : le Master et les Workers sont des **philos
 
 | Méthode | Route | Rôle qui la sert | Corps | Réponse |
 |---|---|---|---|---|
-| POST | `/tasks` | Worker | `{ "taskId": "t-12", "partition": 3, "nodes": [..], "edges": [[u,v], ...] }` | `202` |
+| POST | `/graph/degrees` | Master (celui qui reçoit l'appel) | `{ "nodes": ["a", ...], "edges": [["a","b"], ...] }` | `200 {"masterId": 1, "degrees": {"a": 3, ...}}` ; `503` si une tâche n'a pu être rendue par aucun Worker |
+| POST | `/tasks` | Worker | `{ "taskId": "t-12", "partition": 3, "nodes": [..], "edges": [[u,v], ...], "masterUrl": "http://philosopher-0:8081" }` | `202` |
 | POST | `/results` | Master | `{ "taskId": "t-12", "degrees": { "u": 3, "v": 1 } }` | `200` |
 | GET | `/health` | tous | | `200` |
 
 Règles :
 - `taskId` est unique et sert à l'idempotence : un résultat reçu deux fois pour la même tâche est ignoré (relance après timeout).
+- Relance : si un Worker refuse la connexion ou ne rend pas son résultat en 2 s, la tâche part au Worker **suivant**, jusqu'à 3 Workers. Le Master attend au plus 3 × (2 s d'envoi + 2 s de calcul) + 1 s = 13 s.
+- Une boucle `[u, u]` compte 2 dans le degré de `u`.
 - Chaque arête est attribuée à **une seule** partition (celle du nœud source), pour éviter le double comptage.
 - Un philosophe peut être Master pour un calcul et Worker pour un autre ; le calcul ne doit pas bloquer son cycle penser/avoir faim/manger.
 
@@ -336,6 +344,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.3` (1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.4` (1.4 : le moniteur lit `PHILOSOPHER_MODE` ; second `HUNGRY` en mode `supervisor` ; `DONE` avant de rendre les fourchettes ; `400` du superviseur ; route `/graph/degrees`, `masterUrl` et relance vers un autre Worker, §6. 1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).

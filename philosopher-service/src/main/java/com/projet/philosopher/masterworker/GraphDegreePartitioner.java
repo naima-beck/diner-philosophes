@@ -95,12 +95,9 @@ public final class GraphDegreePartitioner {
                 }
                 String u = edge.get(0);
                 String v = edge.get(1);
-                if (u.equals(v)) {
-                    degrees.merge(u, 1, Integer::sum);
-                } else {
-                    degrees.merge(u, 1, Integer::sum);
-                    degrees.merge(v, 1, Integer::sum);
-                }
+                // Une boucle (u, u) compte 2 dans le degré de u (définition habituelle : somme des degrés = 2 × arêtes)
+                degrees.merge(u, 1, Integer::sum);
+                degrees.merge(v, 1, Integer::sum);
             }
         }
         return degrees;

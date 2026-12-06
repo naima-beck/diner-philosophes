@@ -59,6 +59,18 @@ public class KafkaProtocolEvents implements ProtocolEvents, AutoCloseable {
         });
     }
 
+    /** La tâche passe derrière les envois déjà en file (un seul thread), puis flush() attend leurs accusés de réception. */
+    @Override
+    public void awaitDelivered() {
+        try {
+            sender.submit(kafka::flush).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.warn("[philosopher-service] philoId={} accusé de réception Kafka non reçu à temps : {}", philoId, e.toString());
+        }
+    }
+
     @Override
     public void close() {
         sender.shutdown();

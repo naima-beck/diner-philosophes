@@ -1,3 +1,6 @@
 .DS_Store
 target/
 *.log
+
+# Préférences Eclipse propres à chaque poste
+.settings/
