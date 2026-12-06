@@ -100,19 +100,24 @@ public class MasterWorkerService {
         }
         for (ActiveJob job : activeJobs.values()) {
             if (job.expectedTaskIds.contains(result.taskId())) {
-                if (!job.completedTaskIds.add(result.taskId())) {
-                    log.info("[philosopher-service] philoId={} event=DUPLICATE_RESULT_IGNORED taskId={}",
-                            philoId, result.taskId());
-                    return false;
-                }
-                if (result.degrees() != null) {
-                    result.degrees().forEach((node, deg) ->
-                            job.mergedDegrees.merge(node, deg, Integer::sum));
-                }
-                if (job.completedTaskIds.size() == job.expectedTaskIds.size()) {
-                    DegreeMap out = new DegreeMap();
-                    out.putAll(job.mergedDegrees);
-                    job.completion.complete(out);
+                // Un seul résultat à la fois par calcul : « marquer la tâche finie + ajouter ses degrés +
+                // tester si tout est fini » doit être indivisible. Sinon un autre thread peut voir toutes les
+                // tâches finies et renvoyer le résultat avant que ces degrés-ci soient ajoutés.
+                synchronized (job) {
+                    if (!job.completedTaskIds.add(result.taskId())) {
+                        log.info("[philosopher-service] philoId={} event=DUPLICATE_RESULT_IGNORED taskId={}",
+                                philoId, result.taskId());
+                        return false;
+                    }
+                    if (result.degrees() != null) {
+                        result.degrees().forEach((node, deg) ->
+                                job.mergedDegrees.merge(node, deg, Integer::sum));
+                    }
+                    if (job.completedTaskIds.size() == job.expectedTaskIds.size()) {
+                        DegreeMap out = new DegreeMap();
+                        out.putAll(job.mergedDegrees);
+                        job.completion.complete(out);
+                    }
                 }
                 return true;
             }

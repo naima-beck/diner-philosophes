@@ -84,6 +84,38 @@ class MasterWorkerTest {
         }
     }
 
+    /**
+     * Résultats reçus en même temps (un thread HTTP par Worker) : le calcul ne doit se terminer
+     * qu'une fois TOUS les degrés ajoutés. Avant correction, la tâche était marquée finie avant
+     * l'ajout de ses degrés, et le Master pouvait renvoyer un résultat incomplet (vu sur la CI).
+     */
+    @Test
+    void resultatsSimultanes_aucunDegrePerdu() throws Exception {
+        MasterWorkerService service = new MasterWorkerService(1, 1, "http://localhost:{port}", new ObjectMapper());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 300; round++) {
+                int tasks = 16;
+                Set<String> ids = new java.util.HashSet<>();
+                for (int t = 0; t < tasks; t++) ids.add("r" + round + "-" + t);
+                var job = service.openJob("job" + round, ids);
+                var go = new java.util.concurrent.CountDownLatch(1);
+                for (String id : ids) {
+                    pool.submit(() -> {
+                        go.await();
+                        return service.receiveWorkerResult(new ResultPayload(id, Map.of("x", 1, "y", 2)));
+                    });
+                }
+                go.countDown();
+                DegreeMap degrees = job.completion.get(5, TimeUnit.SECONDS);
+                assertEquals(Map.of("x", tasks, "y", 2 * tasks), degrees, "tour " + round);
+            }
+        } finally {
+            pool.shutdownNow();
+            service.shutdown();
+        }
+    }
+
     /** Bout en bout, en HTTP : le résultat est le même que le calcul sur une seule machine. */
     @Test
     void calculReparti_memeResultatQueLeCalculLocal() throws Exception {
