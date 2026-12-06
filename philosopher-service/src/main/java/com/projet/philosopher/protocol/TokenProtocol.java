@@ -15,8 +15,9 @@ import static com.projet.philosopher.protocol.PhilosopherState.PENSER;
  * Cœur du protocole à jetons (CONTRACT.md section 5). Java pur : aucun Spring, aucun HTTP, aucun Kafka.
  * On le teste avec JUnit seul, en branchant un faux réseau (voir les tests).
  *
- * Toutes les méthodes publiques sont synchronized : les messages HTTP arrivent sur plusieurs threads.
- * Les envois (ProtocolPeers) et les événements (ProtocolEvents) sont non bloquants, donc appelés sous verrou.
+ * Toutes les méthodes publiques sont synchronized (sauf finishMeal, qui prend le verrou en deux fois) :
+ * les messages HTTP arrivent sur plusieurs threads. Les envois (ProtocolPeers) et emit (ProtocolEvents) sont
+ * non bloquants, donc appelés sous verrou ; seul awaitDelivered bloque, et il est appelé hors verrou.
  */
 public final class TokenProtocol {
 
@@ -89,14 +90,34 @@ public final class TokenProtocol {
         evaluate();
     }
 
-    /** Fin du repas : libère, prévient tout le monde, cède les jetons aux demandeurs en attente. */
-    public synchronized void finishMeal() {
-        if (state != MANGER) {
-            throw new IllegalStateException("finishMeal() hors de l'état MANGER : " + state);
+    /**
+     * Fin du repas : publie DONE, attend que Kafka l'ait reçu, puis libère, prévient tout le monde et cède les
+     * jetons aux demandeurs en attente.
+     *
+     * Pourquoi attendre Kafka : le DONE et le EATING du voisin partent sur deux partitions différentes. Si le
+     * jeton arrivait au voisin avant que mon DONE soit dans Kafka, le moniteur pourrait lire son EATING avant
+     * mon DONE et compter une fausse violation. L'attente se fait HORS du verrou : pendant ce temps, les
+     * messages des autres philosophes continuent d'être traités (je garde mes jetons, puisque je mange encore).
+     */
+    public void finishMeal() {
+        long genAtDone;
+        synchronized (this) {
+            if (state != MANGER) {
+                throw new IllegalStateException("finishMeal() hors de l'état MANGER : " + state);
+            }
+            clock++;
+            events.emit("DONE", clock, List.of());
+            genAtDone = gen;
+        }
+        events.awaitDelivered();
+        release(genAtDone);
+    }
+
+    private synchronized void release(long genAtDone) {
+        if (state != MANGER || gen != genAtDone) {
+            return;   // RESET pendant l'attente : les jetons sont déjà remis à leur place
         }
         state = PENSER;
-        clock++;
-        events.emit("DONE", clock, List.of());
         RequestMessage finished = myReq;
         lastDone.put(me, finished.ts());
         known.remove(me);
