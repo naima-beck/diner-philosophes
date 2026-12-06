@@ -136,6 +136,17 @@ Pour compiler l'intégralité des modules et exécuter les tests :
 mvn clean verify
 ```
 
+Le test d'intégration (`TokenProtocolIntegrationTest`) lance Kafka dans Docker avec Testcontainers ; sans Docker, il est ignoré.
+
+Documents sur les tests et les comparaisons :
+
+| Document | Contenu |
+|---|---|
+| `docs/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
+| `docs/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
+| `docs/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
+| `docs/master-worker.md` | Master-Worker (§5) : partitionnement, pannes, mesures |
+
 ---
 
 ## 7. Lancer le moniteur depuis l'IDE
