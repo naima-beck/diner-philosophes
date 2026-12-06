@@ -100,6 +100,39 @@ class MonitorStateTest {
     }
 
     @Test
+    void modeFree_mangerSansFourchette_nEstPasUneViolation() {
+        MonitorState free = new MonitorState(Roster.defaultFive(), 200, false);
+        free.apply(event(1, "HUNGRY", 1, "2026-10-25T18:42:00.000Z"));
+        free.apply(event(2, "HUNGRY", 1, "2026-10-25T18:42:00.000Z"));
+        var r1 = free.apply(event(1, "EATING", 2, "2026-10-25T18:42:01.000Z"));
+        var r2 = free.apply(event(2, "EATING", 2, "2026-10-25T18:42:01.000Z"));
+
+        assertTrue(r1.violations().isEmpty());
+        assertTrue(r2.violations().isEmpty());
+        assertEquals(0, free.snapshot().stats().violations());
+        assertEquals("MANGER", philosopher(free.snapshot(), 1).state());
+        assertEquals("MANGER", philosopher(free.snapshot(), 2).state());
+    }
+
+    @Test
+    void attenteMax_unSecondHungryAvecFourchetteNeRemetPasLAttenteAZero() {
+        state.apply(event(1, "HUNGRY", 1, "2026-11-07T16:40:00Z"));
+        state.apply(event(1, "HUNGRY", 2, "2026-11-07T16:40:03Z", 4));
+        state.apply(event(1, "EATING", 3, "2026-11-07T16:40:05Z", 4, 0));
+
+        assertEquals(5.0, state.snapshot().stats().maxWait(), 0.001);
+    }
+
+    @Test
+    void attenteMax_unNouveauHungrySansFourchetteRedemarreLAttente() {
+        state.apply(event(1, "HUNGRY", 1, "2026-11-07T16:30:00Z"));   // vieux HUNGRY (avant un RESET par exemple)
+        state.apply(event(1, "HUNGRY", 1, "2026-11-07T16:40:00Z"));
+        state.apply(event(1, "EATING", 2, "2026-11-07T16:40:02Z", 4, 0));
+
+        assertEquals(2.0, state.snapshot().stats().maxWait(), 0.001);
+    }
+
+    @Test
     void messagesInvalides_sontRejetesSansToucherAEtat() {
         assertTrue(state.apply(event(99, "EATING", 1, "2026-11-07T16:40:00Z", 0, 1)).isRejected());
         assertTrue(state.apply(event(1, "DANCING", 1, "2026-11-07T16:40:00Z")).isRejected());

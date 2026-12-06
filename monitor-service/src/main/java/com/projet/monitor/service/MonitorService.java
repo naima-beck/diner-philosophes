@@ -34,11 +34,14 @@ public class MonitorService {
     private final Object lock = new Object();
 
     public MonitorService(ObjectMapper mapper, SseHub hub,
-                          @Value("${monitor.philo-count}") int philoCount) {
+                          @Value("${monitor.philo-count}") int philoCount,
+                          @Value("${monitor.philosopher-mode}") String philosopherMode) {
         this.mapper = mapper;
         this.hub = hub;
-        this.state = new MonitorState(Roster.of(philoCount), MAX_HISTORY);
-        log.info("Moniteur prêt pour {} philosophes", philoCount);
+        // En mode « free » (§1), les philosophes mangent sans fourchette : ce n'est pas une violation.
+        boolean sharedForks = !"free".equalsIgnoreCase(philosopherMode.trim());
+        this.state = new MonitorState(Roster.of(philoCount), MAX_HISTORY, sharedForks);
+        log.info("Moniteur prêt pour {} philosophes, mode {}", philoCount, philosopherMode);
     }
 
     public SseEmitter connect() {

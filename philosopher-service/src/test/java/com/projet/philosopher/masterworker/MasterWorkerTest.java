@@ -7,6 +7,8 @@ import org.springframework.http.HttpStatus;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -46,21 +48,92 @@ class MasterWorkerTest {
     }
 
     @Test
-    void endpointsAndIdempotenceFollowContract() {
-        MasterWorkerService service = new MasterWorkerService(
-                1, 1, "http://localhost:{port}", new ObjectMapper());
+    void uneBoucleCompteDeuxDansLeDegre() {
+        assertEquals(2, GraphDegreePartitioner.computeLocalDegrees(List.of("A"), List.of(List.of("A", "A"))).get("A"));
+    }
+
+    @Test
+    void routesDuContrat() {
+        MasterWorkerService service = new MasterWorkerService(1, 1, "http://localhost:{port}", new ObjectMapper());
         MasterWorkerController controller = new MasterWorkerController(service, 1);
+        try {
+            assertEquals(HttpStatus.OK, controller.health().getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST, controller.receiveTask(new TaskPayload(null, 0, List.of(), List.of(), null)).getStatusCode());
+            assertFalse(service.receiveWorkerResult(new ResultPayload("t-inconnue", Map.of("u", 1))));
+        } finally {
+            service.shutdown();
+        }
+    }
 
-        assertEquals(HttpStatus.OK, controller.health().getStatusCode());
+    /** Un même résultat reçu deux fois (relance après timeout) n'est compté qu'une fois. */
+    @Test
+    void unResultatRecuDeuxFoisNEstCompteQuUneFois() throws Exception {
+        MasterWorkerService service = new MasterWorkerService(1, 1, "http://localhost:{port}", new ObjectMapper());
+        try {
+            var job = service.openJob("j1", Set.of("t-1", "t-2"));
 
-        var taskResp = controller.receiveTask(new TaskPayload(
-                "t-12", 0, List.of("u", "v"), List.of(List.of("u", "v")), null));
-        assertEquals(HttpStatus.ACCEPTED, taskResp.getStatusCode());
+            assertTrue(service.receiveWorkerResult(new ResultPayload("t-1", Map.of("A", 2, "B", 1))));
+            assertFalse(service.receiveWorkerResult(new ResultPayload("t-1", Map.of("A", 2, "B", 1))));
+            assertFalse(job.completion.isDone());
 
-        // Premier résultat sur tâche inconnue / terminée et doublon ignoré
-        assertFalse(service.receiveWorkerResult(new ResultPayload("t-inconnue", Map.of("u", 1))));
-        assertTrue(controller.receiveResult(new ResultPayload("t-12", Map.of("u", 1))).getStatusCode().is2xxSuccessful());
+            assertTrue(service.receiveWorkerResult(new ResultPayload("t-2", Map.of("B", 1, "C", 2))));
+            DegreeMap degrees = job.completion.get(1, TimeUnit.SECONDS);
+            assertEquals(Map.of("A", 2, "B", 2, "C", 2), degrees);
+        } finally {
+            service.shutdown();
+        }
+    }
 
-        service.shutdown();
+    /**
+     * Résultats reçus en même temps (un thread HTTP par Worker) : le calcul ne doit se terminer
+     * qu'une fois TOUS les degrés ajoutés. Avant correction, la tâche était marquée finie avant
+     * l'ajout de ses degrés, et le Master pouvait renvoyer un résultat incomplet (vu sur la CI).
+     */
+    @Test
+    void resultatsSimultanes_aucunDegrePerdu() throws Exception {
+        MasterWorkerService service = new MasterWorkerService(1, 1, "http://localhost:{port}", new ObjectMapper());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 300; round++) {
+                int tasks = 16;
+                Set<String> ids = new java.util.HashSet<>();
+                for (int t = 0; t < tasks; t++) ids.add("r" + round + "-" + t);
+                var job = service.openJob("job" + round, ids);
+                var go = new java.util.concurrent.CountDownLatch(1);
+                for (String id : ids) {
+                    pool.submit(() -> {
+                        go.await();
+                        return service.receiveWorkerResult(new ResultPayload(id, Map.of("x", 1, "y", 2)));
+                    });
+                }
+                go.countDown();
+                DegreeMap degrees = job.completion.get(5, TimeUnit.SECONDS);
+                assertEquals(Map.of("x", tasks, "y", 2 * tasks), degrees, "tour " + round);
+            }
+        } finally {
+            pool.shutdownNow();
+            service.shutdown();
+        }
+    }
+
+    /** Bout en bout, en HTTP : le résultat est le même que le calcul sur une seule machine. */
+    @Test
+    void calculReparti_memeResultatQueLeCalculLocal() throws Exception {
+        var graph = GraphGenerator.random(200, 1000, 42);
+        try (LocalCluster cluster = new LocalCluster(4)) {
+            assertEquals(GraphDegreePartitioner.computeLocalDegrees(graph.nodes(), graph.edges()),
+                    cluster.compute(graph.nodes(), graph.edges()));
+        }
+    }
+
+    /** Un Worker tombé : sa tâche est renvoyée au Worker suivant et le calcul aboutit quand même. */
+    @Test
+    void workerTombe_laTacheEstRelanceeSurUnAutreWorker() throws Exception {
+        var graph = GraphGenerator.random(100, 400, 7);
+        try (LocalCluster cluster = new LocalCluster(2)) {
+            cluster.addDeadWorkerFirst();   // 3 partitions, dont une envoyée d'abord au Worker mort
+            assertEquals(GraphDegreePartitioner.computeLocalDegrees(graph.nodes(), graph.edges()),
+                    cluster.compute(graph.nodes(), graph.edges()));
+        }
     }
 }

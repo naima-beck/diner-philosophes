@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
@@ -12,7 +12,7 @@ import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = PhilosopherMode.PROPERTY, havingValue = PhilosopherMode.SUPERVISOR)
+@ConditionalOnExpression(PhilosopherMode.SUPERVISOR_MODES)
 public class SupervisorCommandListener {
 
     private static final Logger log = LoggerFactory.getLogger(SupervisorCommandListener.class);

@@ -32,6 +32,13 @@ public class PhilosopherMode {
     /** §3.4 : verrou distribué ZooKeeper / Curator. */
     public static final String ZOOKEEPER = "zookeeper";
 
+    /**
+     * Condition des beans communs aux deux modes superviseur (§2 et §3.2) :
+     * {@code @ConditionalOnExpression(PhilosopherMode.SUPERVISOR_MODES)}.
+     */
+    public static final String SUPERVISOR_MODES =
+            "'${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR + "' or '${" + PROPERTY + ":" + TOKEN + "}' == '" + SUPERVISOR_LOCK + "'";
+
     public static final List<String> ALL = List.of(FREE, SUPERVISOR, SUPERVISOR_LOCK, TOKEN, ZOOKEEPER);
 
     private static final Logger log = LoggerFactory.getLogger(PhilosopherMode.class);

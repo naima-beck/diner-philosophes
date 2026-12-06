@@ -1,3 +1,7 @@
+# Mode des philosophes, un seul endroit à changer : free | supervisor | supervisor-lock | token | zookeeper
+# (CONTRACT.md §1). Le moniteur le lit aussi : en mode free, manger sans fourchette n'est pas une violation.
+x-mode: &mode "token"
+
 x-philosopher: &philosopher
   image: philosopher-service:latest
   build:
@@ -10,7 +14,7 @@ x-philosopher: &philosopher
     SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     PHILO_COUNT: "5"
     PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
-    PHILOSOPHER_MODE: "supervisor"   # free | supervisor | supervisor-lock | token | zookeeper (CONTRACT.md §1)
+    PHILOSOPHER_MODE: *mode
     SUPERVISOR_URL: "http://supervisor-service:8090"
 
 services:
@@ -59,6 +63,7 @@ services:
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       PHILO_COUNT: "5"
+      PHILOSOPHER_MODE: *mode
       # true = faux philosophes (outil de dev). À mettre à false dès que les vrais services tournent.
       MONITOR_FAKE_PHILOSOPHERS_ENABLED: "false"
 

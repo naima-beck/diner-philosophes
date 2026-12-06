@@ -91,6 +91,28 @@ docker compose logs monitor-service | grep VIOLATION_EXCLUSION_MUTUELLE   # aucu
 
 Le compteur `violations` est aussi visible sur le dashboard et dans `curl localhost:8080/api/snapshot`.
 
+### Changer de mode (sections du sujet)
+
+Le mode se règle à un seul endroit, en haut de `docker-compose.yml` : `x-mode: &mode "token"`. Puis `docker compose up -d` (le moniteur et les philosophes redémarrent).
+
+| Mode | Section | Ce qu'on doit voir sur le dashboard |
+|---|---|---|
+| `free` | §1 | Plusieurs philosophes mangent en même temps, aucune fourchette prise, 0 violation |
+| `supervisor` | §2 | Après quelques secondes, les 5 ont faim et tiennent chacun une fourchette : **interblocage**. RESET débloque |
+| `supervisor-lock` | §3.1, §3.2 | Les philosophes mangent sans jamais se bloquer, 0 violation |
+| `token` | §3.3 | Protocole à jetons, 0 violation |
+
+État des fourchettes vu par le superviseur (modes `supervisor` et `supervisor-lock`) : `curl localhost:8090/forks`.
+
+Master-Worker (§5), degrés d'un graphe, depuis n'importe quel mode : le philosophe appelé devient Master.
+
+```bash
+docker compose exec philosopher-0 curl -s -X POST localhost:8081/graph/degrees \
+  -H 'Content-Type: application/json' \
+  -d '{"nodes":["a","b","c","d"],"edges":[["a","b"],["a","c"],["b","c"],["c","d"]]}'
+# {"masterId":1,"degrees":{"a":2,"b":2,"c":3,"d":1}}
+```
+
 Tout éteindre :
 
 ```bash

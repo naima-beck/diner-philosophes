@@ -40,6 +40,8 @@ public final class MonitorState {
     private final List<PhilosopherInfo> roster;
     private final Map<Integer, PhilosopherInfo> infoById = new HashMap<>();
     private final int maxHistory;
+    /** false en mode « free » (§1) : pas de fourchettes partagées, manger avec 0 fourchette est normal. */
+    private final boolean sharedForks;
 
     private final Map<Integer, String> states = new HashMap<>();
     private final Map<Integer, Integer> clocks = new HashMap<>();
@@ -53,8 +55,17 @@ public final class MonitorState {
     private int violations;
 
     public MonitorState(List<PhilosopherInfo> roster, int maxHistory) {
+        this(roster, maxHistory, true);
+    }
+
+    /**
+     * @param sharedForks true pour tous les modes où les fourchettes sont partagées ;
+     *                    false pour le mode « free » (philosophes gâtés, CONTRACT.md §1)
+     */
+    public MonitorState(List<PhilosopherInfo> roster, int maxHistory, boolean sharedForks) {
         this.roster = List.copyOf(roster);
         this.maxHistory = maxHistory;
+        this.sharedForks = sharedForks;
         for (PhilosopherInfo info : roster) {
             infoById.put(info.id(), info);
         }
@@ -115,7 +126,7 @@ public final class MonitorState {
 
         // Contrôle de l'exclusion mutuelle : une fourchette ne peut pas être à deux philosophes
         List<String> problems = new ArrayList<>();
-        if (message.event().equals("EATING") && newHeld.size() != 2) {
+        if (sharedForks && message.event().equals("EATING") && newHeld.size() != 2) {
             problems.add("le philosophe " + id + " mange avec " + newHeld.size() + " fourchette(s) au lieu de 2");
         }
         for (int fork : newHeld) {
@@ -137,7 +148,15 @@ public final class MonitorState {
 
         // Statistiques
         switch (message.event()) {
-            case "HUNGRY" -> hungrySince.put(id, timestamp);
+            // Un HUNGRY sans fourchette commence l'attente. En mode supervisor naïf, le 2e HUNGRY porte la
+            // 1re fourchette obtenue : l'attente continue, on garde l'heure du premier.
+            case "HUNGRY" -> {
+                if (newHeld.isEmpty()) {
+                    hungrySince.put(id, timestamp);
+                } else {
+                    hungrySince.putIfAbsent(id, timestamp);
+                }
+            }
             case "EATING" -> {
                 Instant since = hungrySince.remove(id);
                 if (since != null) {

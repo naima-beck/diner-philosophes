@@ -29,7 +29,10 @@ public class MasterWorkerService {
 
     private static final Logger log = LoggerFactory.getLogger(MasterWorkerService.class);
     private static final int MAX_ATTEMPTS = 3;
+    private static final long HTTP_TIMEOUT_MS = 2000;
     private static final long TASK_TIMEOUT_MS = 2000;
+    /** Le Master attend au moins le temps de toutes les relances : MAX_ATTEMPTS × (envoi + attente du résultat), plus une marge. */
+    static final long JOB_TIMEOUT_MS = MAX_ATTEMPTS * (HTTP_TIMEOUT_MS + TASK_TIMEOUT_MS) + 1000;
 
     private final int philoId;
     private final int philoCount;
@@ -39,7 +42,7 @@ public class MasterWorkerService {
     private final ExecutorService executor;
     private final Map<String, ActiveJob> activeJobs = new ConcurrentHashMap<>();
 
-    private static final class ActiveJob {
+    static final class ActiveJob {
         final Set<String> expectedTaskIds;
         final Set<String> completedTaskIds = ConcurrentHashMap.newKeySet();
         final Map<String, Integer> mergedDegrees = new ConcurrentHashMap<>();
@@ -97,19 +100,24 @@ public class MasterWorkerService {
         }
         for (ActiveJob job : activeJobs.values()) {
             if (job.expectedTaskIds.contains(result.taskId())) {
-                if (!job.completedTaskIds.add(result.taskId())) {
-                    log.info("[philosopher-service] philoId={} event=DUPLICATE_RESULT_IGNORED taskId={}",
-                            philoId, result.taskId());
-                    return false;
-                }
-                if (result.degrees() != null) {
-                    result.degrees().forEach((node, deg) ->
-                            job.mergedDegrees.merge(node, deg, Integer::sum));
-                }
-                if (job.completedTaskIds.size() == job.expectedTaskIds.size()) {
-                    DegreeMap out = new DegreeMap();
-                    out.putAll(job.mergedDegrees);
-                    job.completion.complete(out);
+                // Un seul résultat à la fois par calcul : « marquer la tâche finie + ajouter ses degrés +
+                // tester si tout est fini » doit être indivisible. Sinon un autre thread peut voir toutes les
+                // tâches finies et renvoyer le résultat avant que ces degrés-ci soient ajoutés.
+                synchronized (job) {
+                    if (!job.completedTaskIds.add(result.taskId())) {
+                        log.info("[philosopher-service] philoId={} event=DUPLICATE_RESULT_IGNORED taskId={}",
+                                philoId, result.taskId());
+                        return false;
+                    }
+                    if (result.degrees() != null) {
+                        result.degrees().forEach((node, deg) ->
+                                job.mergedDegrees.merge(node, deg, Integer::sum));
+                    }
+                    if (job.completedTaskIds.size() == job.expectedTaskIds.size()) {
+                        DegreeMap out = new DegreeMap();
+                        out.putAll(job.mergedDegrees);
+                        job.completion.complete(out);
+                    }
                 }
                 return true;
             }
@@ -118,7 +126,16 @@ public class MasterWorkerService {
     }
 
     public DegreeMap computeGraphDegrees(GraphComputeRequest request) throws Exception {
-        List<String> workerUrls = resolveWorkerUrls();
+        return computeGraphDegrees(request, resolveWorkerUrls(), peerBaseUrl(philoId));
+    }
+
+    /**
+     * Le Master découpe le graphe (une partition par Worker), envoie les tâches, puis attend les résultats.
+     * Si un Worker ne répond pas (refus de connexion ou pas de résultat dans TASK_TIMEOUT_MS), la tâche
+     * est renvoyée au Worker suivant, jusqu'à MAX_ATTEMPTS Workers différents (s'il y en a assez).
+     * Un résultat arrivé en double (premier Worker lent mais vivant) est ignoré grâce au taskId.
+     */
+    DegreeMap computeGraphDegrees(GraphComputeRequest request, List<String> workerUrls, String masterUrl) throws Exception {
         if (workerUrls.isEmpty()) {
             DegreeMap out = new DegreeMap();
             out.putAll(GraphDegreePartitioner.computeLocalDegrees(request.nodes(), request.edges()));
@@ -129,38 +146,24 @@ public class MasterWorkerService {
                 GraphDegreePartitioner.partition(request.nodes(), request.edges(), workerUrls.size());
 
         String jobId = UUID.randomUUID().toString().substring(0, 8);
-        String myUrl = peerBaseUrl(philoId);
-        Map<String, TaskPayload> tasksById = new DegreeMapPlaceholder();
-        Map<String, String> workerByTaskId = new java.util.LinkedHashMap<>();
-
-        for (int i = 0; i < slices.size(); i++) {
-            GraphDegreePartitioner.PartitionSlice slice = slices.get(i);
-            String taskId = "t-" + jobId + "-" + slice.partition();
-            TaskPayload payload = new TaskPayload(
-                    taskId,
-                    slice.partition(),
-                    slice.nodes(),
-                    slice.edges(),
-                    myUrl
-            );
-            tasksById.put(taskId, payload);
-            workerByTaskId.put(taskId, workerUrls.get(i));
+        List<TaskPayload> tasks = new ArrayList<>();
+        for (GraphDegreePartitioner.PartitionSlice slice : slices) {
+            tasks.add(new TaskPayload("t-" + jobId + "-" + slice.partition(), slice.partition(),
+                    slice.nodes(), slice.edges(), masterUrl));
         }
-
-        ActiveJob job = new ActiveJob(Set.copyOf(tasksById.keySet()));
-        activeJobs.put(jobId, job);
+        Set<String> taskIds = new java.util.LinkedHashSet<>();
+        tasks.forEach(t -> taskIds.add(t.taskId()));
+        ActiveJob job = openJob(jobId, taskIds);
 
         try {
             log.info("[philosopher-service] philoId={} event=MASTER_JOB_START jobId={} workers={}",
                     philoId, jobId, workerUrls.size());
-            for (Map.Entry<String, TaskPayload> entry : tasksById.entrySet()) {
-                String taskId = entry.getKey();
-                String workerUrl = workerByTaskId.get(taskId);
-                executor.submit(() -> dispatchWithTimeoutRetry(job, workerUrl, entry.getValue()));
+            for (int i = 0; i < tasks.size(); i++) {
+                int first = i;
+                TaskPayload task = tasks.get(i);
+                executor.submit(() -> dispatchWithFailover(job, workerUrls, first, task));
             }
-
-            DegreeMap result = job.completion.get(
-                    TASK_TIMEOUT_MS * (MAX_ATTEMPTS + 1), TimeUnit.MILLISECONDS);
+            DegreeMap result = job.completion.get(JOB_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             log.info("[philosopher-service] philoId={} event=MASTER_JOB_DONE jobId={} nodes={}",
                     philoId, jobId, result.size());
             return result;
@@ -169,35 +172,55 @@ public class MasterWorkerService {
         }
     }
 
-    private static final class DegreeMapPlaceholder extends java.util.LinkedHashMap<String, TaskPayload> {}
+    /** Enregistre un calcul en cours : ses tâches attendues et l'endroit où fusionner les résultats. */
+    ActiveJob openJob(String jobId, Set<String> taskIds) {
+        ActiveJob job = new ActiveJob(Set.copyOf(taskIds));
+        activeJobs.put(jobId, job);
+        return job;
+    }
 
-    private void dispatchWithTimeoutRetry(ActiveJob job, String workerUrl, TaskPayload task) {
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    private void dispatchWithFailover(ActiveJob job, List<String> workerUrls, int firstWorker, TaskPayload task) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             if (job.completedTaskIds.contains(task.taskId()) || job.completion.isDone()) {
                 return;
             }
+            String workerUrl = workerUrls.get((firstWorker + attempt) % workerUrls.size());
             try {
-                postJsonWithRetry(workerUrl + "/tasks", task);
+                postJson(workerUrl + "/tasks", task);
                 long deadline = System.currentTimeMillis() + TASK_TIMEOUT_MS;
                 while (System.currentTimeMillis() < deadline) {
                     if (job.completedTaskIds.contains(task.taskId()) || job.completion.isDone()) {
                         return;
                     }
-                    Thread.sleep(25);
+                    Thread.sleep(10);
                 }
-                log.warn("[philosopher-service] philoId={} event=MASTER_TASK_TIMEOUT taskId={} attempt={}",
-                        philoId, task.taskId(), attempt);
+                log.warn("[philosopher-service] philoId={} event=MASTER_TASK_TIMEOUT taskId={} worker={} attempt={}",
+                        philoId, task.taskId(), workerUrl, attempt + 1);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception e) {
-                log.warn("[philosopher-service] philoId={} event=MASTER_DISPATCH_ERROR taskId={} attempt={} msg={}",
-                        philoId, task.taskId(), attempt, e.getMessage());
+                log.warn("[philosopher-service] philoId={} event=MASTER_WORKER_DOWN taskId={} worker={} attempt={} msg={}",
+                        philoId, task.taskId(), workerUrl, attempt + 1, e.getMessage());
             }
         }
         if (!job.completedTaskIds.contains(task.taskId())) {
             job.completion.completeExceptionally(
-                    new TimeoutException("Aucune réponse pour la tâche " + task.taskId()));
+                    new TimeoutException("Aucun Worker n'a rendu la tâche " + task.taskId()));
+        }
+    }
+
+    /** Un seul envoi : en cas d'échec, c'est dispatchWithFailover qui passe au Worker suivant. */
+    private void postJson(String url, Object body) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                .build();
+        HttpResponse<Void> resp = httpClient.send(req, HttpResponse.BodyHandlers.discarding());
+        if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            throw new IllegalStateException("HTTP " + resp.statusCode() + " sur " + url);
         }
     }
 
@@ -208,7 +231,7 @@ public class MasterWorkerService {
             try {
                 HttpRequest req = HttpRequest.newBuilder()
                         .uri(URI.create(url))
-                        .timeout(Duration.ofSeconds(2))
+                        .timeout(Duration.ofMillis(HTTP_TIMEOUT_MS))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(json))
                         .build();
