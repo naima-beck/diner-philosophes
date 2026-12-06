@@ -13,18 +13,24 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Le superviseur détient l'état des N fourchettes (CONTRACT.md §4).
  *
  * Section critique : chaque route lit puis modifie {@code holders}. Sans protection, deux requêtes
  * simultanées pourraient lire « libre » toutes les deux et accorder la même fourchette deux fois.
- * Toutes les méthodes sont donc {@code synchronized} sur le contrôleur (un seul bean Spring) :
- * une requête à la fois touche à l'état.
+ * Chaque route s'exécute donc dans {@link #critical}, {@code synchronized} sur le contrôleur (un seul
+ * bean Spring) : une requête à la fois touche à l'état.
+ *
+ * §3.1 : avec {@code SUPERVISOR_LOCK=false}, {@link #critical} n'est plus verrouillé. Chaque opération
+ * sur la map reste sûre (ConcurrentHashMap), mais « vérifier puis réserver » ne l'est plus : deux threads
+ * Tomcat peuvent voir la même fourchette libre et l'accorder à deux philosophes. Démontré par
+ * ForkControllerTest#sansVerrou_deuxPhilosophesObtiennentLaMemeFourchette.
  *
  * Pourquoi synchronized plutôt que ReentrantLock : la section critique est courte, ne fait aucune
  * entrée-sortie et ne doit jamais attendre (une fourchette prise renvoie 409 tout de suite). On n'a
@@ -38,15 +44,36 @@ public class ForkController {
     private static final Logger log = LoggerFactory.getLogger(ForkController.class);
 
     private final int philoCount;
-    /** forkId → philoId du détenteur ; une fourchette absente est libre. Protégée par synchronized. */
-    private final Map<Integer, Integer> holders = new HashMap<>();
+    /** false = §3.1, sans verrou (démonstration de la course). true par défaut (§3.2). */
+    private final boolean locked;
+    /** forkId → philoId du détenteur ; une fourchette absente est libre. */
+    private final Map<Integer, Integer> holders = new ConcurrentHashMap<>();
 
-    public ForkController(@Value("${philo.count:5}") int philoCount) {
+    public ForkController(int philoCount) {
+        this(philoCount, true);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ForkController(@Value("${philo.count:5}") int philoCount,
+                          @Value("${supervisor.lock:true}") boolean locked) {
         this.philoCount = philoCount;
+        this.locked = locked;
+        if (!locked) {
+            log.warn("[supervisor-service] SANS VERROU (§3.1) : une fourchette peut être accordée deux fois");
+        }
+    }
+
+    /** La section critique : verrouillée, sauf en démonstration §3.1. */
+    private <T> T critical(Supplier<T> body) {
+        if (!locked) return body.get();
+        synchronized (this) {
+            return body.get();
+        }
     }
 
     @GetMapping
-    public synchronized List<Map<String, Object>> getAllForks() {
+    public List<Map<String, Object>> getAllForks() {
+        return critical(() -> {
         List<Map<String, Object>> list = new ArrayList<>();
         for (int i = 0; i < philoCount; i++) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -55,6 +82,7 @@ public class ForkController {
             list.add(item);
         }
         return list;
+        });
     }
 
     /**
@@ -63,7 +91,11 @@ public class ForkController {
      * prendre une des deux fourchettes entre la vérification et la réservation.
      */
     @PostMapping("/acquire-both")
-    public synchronized ResponseEntity<Map<String, Object>> acquireBoth(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> acquireBoth(@RequestBody Map<String, Object> body) {
+        return critical(() -> acquireBothUnlocked(body));
+    }
+
+    private ResponseEntity<Map<String, Object>> acquireBothUnlocked(Map<String, Object> body) {
         Integer philoId = intOrNull(body.get("philoId"));
         List<Integer> forks = forksOrNull(body.get("forks"));
         if (philoId == null || forks == null || forks.size() != 2
@@ -88,8 +120,12 @@ public class ForkController {
 
     /** §2 : une fourchette. Le superviseur naïf ne vérifie rien d'autre que « est-elle libre ? ». */
     @PostMapping("/{forkId}/acquire")
-    public synchronized ResponseEntity<Map<String, Object>> acquire(@PathVariable("forkId") int forkId,
-                                                                    @RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> acquire(@PathVariable("forkId") int forkId,
+                                                       @RequestBody Map<String, Object> body) {
+        return critical(() -> acquireUnlocked(forkId, body));
+    }
+
+    private ResponseEntity<Map<String, Object>> acquireUnlocked(int forkId, Map<String, Object> body) {
         Integer philoId = intOrNull(body.get("philoId"));
         if (!validFork(forkId) || philoId == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Paramètres invalides"));
@@ -104,17 +140,20 @@ public class ForkController {
     }
 
     @PostMapping("/{forkId}/release")
-    public synchronized ResponseEntity<Map<String, Object>> release(@PathVariable("forkId") int forkId,
-                                                                    @RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> release(@PathVariable("forkId") int forkId,
+                                                       @RequestBody Map<String, Object> body) {
+        return critical(() -> releaseUnlocked(forkId, body));
+    }
+
+    private ResponseEntity<Map<String, Object>> releaseUnlocked(int forkId, Map<String, Object> body) {
         Integer philoId = intOrNull(body.get("philoId"));
         if (!validFork(forkId) || philoId == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Paramètres invalides"));
         }
-        if (!philoId.equals(holders.get(forkId))) {
+        if (!holders.remove(forkId, philoId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "Fourchette " + forkId + " non détenue par philoId=" + philoId));
         }
-        holders.remove(forkId);
         log.info("[supervisor-service] philoId={} fork={} event=RELEASED", philoId, forkId);
         return ResponseEntity.ok(Map.of("released", true));
     }

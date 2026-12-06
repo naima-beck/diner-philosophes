@@ -76,11 +76,10 @@ class ForkControllerTest {
     }
 
     /**
-     * 5 philosophes × 50 000 tentatives en parallèle, sur la convention du contrat (philosophe p : (p-2) mod 5 et p-1).
-     * À chaque repas, on vérifie qu'aucun voisin ne mange en même temps : sans synchronized, ce test échoue.
+     * 5 philosophes (un thread chacun) demandent leurs deux fourchettes en boucle, en même temps.
+     * À chaque repas, on compte les fois où un voisin mange déjà avec une de ces fourchettes.
      */
-    @Test
-    void acquireBoth_concurrence_jamaisDeuxVoisinsEnMemeTemps() throws Exception {
+    private static int violationsSousCharge(ForkController controller) throws Exception {
         int n = 5;
         AtomicInteger[] eating = new AtomicInteger[n];
         for (int i = 0; i < n; i++) eating[i] = new AtomicInteger();
@@ -114,9 +113,24 @@ class ForkControllerTest {
         go.countDown();
         for (var f : futures) f.get(30, TimeUnit.SECONDS);
         pool.shutdown();
-
-        assertEquals(0, violations.get());
         assertTrue(meals.get() > 0);
-        for (int i = 0; i < n; i++) assertNull(holderOf(i));
+        return violations.get();
+    }
+
+    /** §3.2 : avec le verrou, jamais deux voisins avec la même fourchette, et tout est rendu à la fin. */
+    @Test
+    void acquireBoth_concurrence_jamaisDeuxVoisinsEnMemeTemps() throws Exception {
+        assertEquals(0, violationsSousCharge(controller));
+        for (int i = 0; i < 5; i++) assertNull(holderOf(i));
+    }
+
+    /**
+     * §3.1 : le même scénario SANS verrou. Deux threads lisent « libre » pour la même fourchette avant que
+     * l'un des deux ne la réserve : elle est accordée deux fois. C'est la faille que le verrou corrige.
+     */
+    @Test
+    void sansVerrou_deuxPhilosophesObtiennentLaMemeFourchette() throws Exception {
+        int violations = violationsSousCharge(new ForkController(5, false));
+        assertTrue(violations > 0, "sans verrou, on doit observer au moins une fourchette accordée deux fois");
     }
 }
