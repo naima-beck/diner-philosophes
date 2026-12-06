@@ -34,9 +34,11 @@ Les deux solutions garantissent l'exclusion mutuelle sur les fourchettes, sans i
 
 | | Jetons | ZooKeeper |
 |---|---|---|
-| Repas en 90 s | voir ci-dessous | 113 |
-| Attente maximale | voir ci-dessous | 3,4 s |
-| Violations | 0 | 0 en fonctionnement normal ; 1 pendant la saturation de la machine (session perdue, voir plus haut) |
+| Repas | 87 | 113 en 90 s |
+| Attente maximale | 9,0 s | 3,4 s |
+| Violations | **0** | 0 en fonctionnement normal ; 1 pendant une saturation de la machine (session perdue, voir plus haut) |
+
+Attention : la mesure des jetons a été faite sur une machine saturée (charge de 34 : la fenêtre prévue de 2 minutes a duré 7 minutes). Les repas et l'attente ne sont donc **pas comparables** d'une colonne à l'autre ; seules les violations le sont. Le test d'intégration, plus stable, donne pour les jetons environ 200 repas en 15 s avec 3 philosophes, à égalité entre eux.
 
 ## Conclusion
 
