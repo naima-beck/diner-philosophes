@@ -3,6 +3,9 @@ package com.projet.philosopher.protocol;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.projet.philosopher.PhilosopherServiceApplication;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -83,6 +86,11 @@ class TokenProtocolIntegrationTest {
 
     @BeforeAll
     static void startPhilosophers() throws Exception {
+        // Comme en production (KafkaTopicsConfig du moniteur) : topics créés avant les philosophes
+        try (AdminClient admin = AdminClient.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()))) {
+            admin.createTopics(List.of(new NewTopic(KafkaProtocolEvents.TOPIC, 3, (short) 1),
+                    new NewTopic("philosopher-commands", 1, (short) 1))).all().get();
+        }
         basePort = freeBasePort();
         String template = "http://127.0.0.1:" + (basePort / 10) + "{index}";
         for (int p = 1; p <= N; p++) {
