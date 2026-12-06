@@ -93,7 +93,12 @@ Le compteur `violations` est aussi visible sur le dashboard et dans `curl localh
 
 ### Changer de mode (sections du sujet)
 
-Le mode se règle à un seul endroit, en haut de `docker-compose.yml` : `x-mode: &mode "token"`. Puis `docker compose up -d` (le moniteur et les philosophes redémarrent).
+Une seule commande ; seuls les philosophes et le moniteur redémarrent (Kafka reste allumé) :
+
+```bash
+PHILOSOPHER_MODE=supervisor docker compose up -d   # free | supervisor | supervisor-lock | token | zookeeper
+docker compose up -d                               # retour au mode par défaut : token
+```
 
 | Mode | Section | Ce qu'on doit voir sur le dashboard |
 |---|---|---|
@@ -101,8 +106,10 @@ Le mode se règle à un seul endroit, en haut de `docker-compose.yml` : `x-mode:
 | `supervisor` | §2 | Après quelques secondes, les 5 ont faim et tiennent chacun une fourchette : **interblocage**. RESET débloque |
 | `supervisor-lock` | §3.1, §3.2 | Les philosophes mangent sans jamais se bloquer, 0 violation |
 | `token` | §3.3 | Protocole à jetons, 0 violation |
+| `zookeeper` | §3.4 | Verrous ZooKeeper, les philosophes mangent sans se bloquer, 0 violation |
 
 État des fourchettes vu par le superviseur (modes `supervisor` et `supervisor-lock`) : `curl localhost:8090/forks`.
+Verrous ZooKeeper (mode `zookeeper`) : `docker compose exec zookeeper zookeeper-shell localhost:2181 ls -R /diner/forks`.
 
 Master-Worker (§5), degrés d'un graphe, depuis n'importe quel mode : le philosophe appelé devient Master.
 

@@ -90,6 +90,18 @@ class MonitorStateTest {
         assertFalse(result.isRejected());
         assertEquals(1, result.violations().size());
         assertEquals(1, state.snapshot().stats().violations());
+        // Le total part aussi avec l'événement : le compteur du dashboard se met à jour sans attendre un snapshot
+        assertEquals(1, result.event().violations());
+    }
+
+    @Test
+    void leModeEstEnvoyeDansLeSnapshot_etLeModeFreeNePartagePasLesFourchettes() {
+        MonitorState free = new MonitorState(Roster.defaultFive(), 200, "free");
+        ApplyResult result = free.apply(event(1, "EATING", 1, "2026-11-07T16:40:00Z"));
+
+        assertEquals("free", free.snapshot().mode());
+        assertTrue(result.violations().isEmpty(), "manger sans fourchette est normal en mode free");
+        assertEquals("zookeeper", new MonitorState(Roster.defaultFive(), 200, "zookeeper").snapshot().mode());
     }
 
     @Test
