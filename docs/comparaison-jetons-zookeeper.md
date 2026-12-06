@@ -18,7 +18,8 @@ Les deux solutions garantissent l'exclusion mutuelle sur les fourchettes, sans i
 |---|---|---|
 | Formule | 2(N−1) + 2 : demande diffusée (N−1), jusqu'à 2 jetons reçus, fin annoncée (N−1) | Par fourchette : création du nœud, lecture des enfants (et une surveillance s'il faut attendre), suppression. Environ 6 à 8 requêtes, **quel que soit N** |
 | N = 3 (mesuré) | **6,1** messages HTTP par repas (test d'intégration : 223 repas) | — |
-| N = 5 | 10 | ~6 à 8 |
+| N = 5 (mesuré) | **10,6** | ~6 à 8 (théorie) |
+| N = 10 (mesuré) | **20,8** | ~6 à 8 (théorie) |
 | Évolution avec N | Linéaire : chaque demande va à tout le monde | Constante par philosophe, mais tout passe par le même service |
 
 ## Pannes : la vraie différence
@@ -30,7 +31,24 @@ Les deux solutions garantissent l'exclusion mutuelle sur les fourchettes, sans i
 | Le coordinateur tombe | Il n'y en a pas | Plus personne ne peut prendre de fourchette. En production, ZooKeeper tourne en ensemble de 3 ou 5 serveurs (majorité) pour éviter ce point unique |
 | Message perdu ou en double | Géré par le protocole : retransmission, `epoch`, `lastDone` | Géré par ZooKeeper (TCP, sessions) |
 
-## Mesures sous Docker (5 philosophes, même machine)
+## Mesures dans les mêmes conditions
+
+`ComparaisonJetonsZooKeeperPerfTest` (lancer avec `-Dperf=true`) : réflexion de 100 à 400 ms, repas de 100 à 300 ms, 20 s par mesure, sans Docker. Jetons : le vrai `TokenProtocol`, réseau en mémoire avec 1 ms de latence par message. ZooKeeper : la vraie boucle et `ZooKeeperForkClient`, un vrai serveur ZooKeeper dans la JVM.
+
+| Solution | N | Repas / min | Attente moyenne | Attente max | Repas par philosophe | Messages / repas | Violations |
+|---|---|---|---|---|---|---|---|
+| Jetons | 5 | 471 | 180 ms | 860 ms | 30 à 33 | 10,6 | 0 |
+| ZooKeeper | 5 | 516 | 124 ms | 473 ms | 34 à 35 | — | 0 |
+| Jetons | 10 | 1011 | 147 ms | 771 ms | 32 à 36 | 20,8 | 0 |
+| ZooKeeper | 10 | 999 | 139 ms | 752 ms | 29 à 37 | — | 0 |
+
+Ce qu'on en tire :
+- **Débit et attente proches.** ZooKeeper est un peu meilleur à N = 5 ; à N = 10, les deux se valent.
+- **Messages : la formule se vérifie.** 10,6 messages par repas à N = 5 et 20,8 à N = 10, pour 2(N−1) + 2 = 10 et 20 en théorie (le surplus vient des retransmissions). Les jetons coûtent de plus en plus cher quand la table grandit ; ZooKeeper coûte toujours à peu près le même nombre de requêtes, mais elles vont toutes au même serveur.
+- **Équité.** À N = 10, l'écart entre philosophes est plus grand avec ZooKeeper (29 à 37 repas) qu'avec les jetons (32 à 36). C'est ce que prévoit la théorie : chaque verrou ZooKeeper est équitable, mais pas l'ensemble des deux fourchettes, alors que les jetons servent la demande la plus ancienne.
+- Limite de la mesure : un seul tirage de 20 s par ligne ; les écarts de quelques pourcents ne sont pas significatifs.
+
+### Sous Docker (5 philosophes)
 
 | | Jetons | ZooKeeper |
 |---|---|---|
@@ -38,7 +56,7 @@ Les deux solutions garantissent l'exclusion mutuelle sur les fourchettes, sans i
 | Attente maximale | 9,0 s | 3,4 s |
 | Violations | **0** | 0 en fonctionnement normal ; 1 pendant une saturation de la machine (session perdue, voir plus haut) |
 
-Attention : la mesure des jetons a été faite sur une machine saturée (charge de 34 : la fenêtre prévue de 2 minutes a duré 7 minutes). Les repas et l'attente ne sont donc **pas comparables** d'une colonne à l'autre ; seules les violations le sont. Le test d'intégration, plus stable, donne pour les jetons environ 200 repas en 15 s avec 3 philosophes, à égalité entre eux.
+Ces chiffres-là ne sont **pas comparables** entre eux : la mesure des jetons a été faite sur une machine saturée (charge de 34, la fenêtre prévue de 2 minutes a duré 7 minutes). Seules les violations comptent ici : 0 dans les deux cas, en fonctionnement normal.
 
 ## Conclusion
 
