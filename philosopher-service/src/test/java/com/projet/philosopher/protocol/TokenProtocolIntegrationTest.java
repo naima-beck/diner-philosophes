@@ -160,6 +160,21 @@ class TokenProtocolIntegrationTest {
         List<JsonNode> events = readEvents(15_000);
         command("{\"command\":\"STOP\"}");
 
+        // 0. Format JSON de chaque événement (CONTRACT.md §2.1) : exactement ces champs, avec ces types
+        assertTrue(events.size() > 0);
+        for (JsonNode e : events) {
+            List<String> fields = new ArrayList<>();
+            e.fieldNames().forEachRemaining(fields::add);
+            assertEquals(List.of("philoId", "event", "clock", "timestamp", "heldForks"), fields, "champs de " + e);
+            assertTrue(e.get("philoId").isInt() && e.get("clock").isIntegralNumber(), "types de " + e);
+            assertTrue(List.of("HUNGRY", "EATING", "DONE").contains(e.get("event").asText()), "event de " + e);
+            assertTrue(e.get("timestamp").asText().matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"),
+                    "timestamp UTC ISO 8601 avec millisecondes : " + e);
+            assertTrue(e.get("heldForks").isArray(), "heldForks doit être un tableau : " + e);
+            int expectedForks = e.get("event").asText().equals("EATING") ? 2 : 0;
+            assertEquals(expectedForks, e.get("heldForks").size(), "heldForks de " + e);
+        }
+
         // 1. Cycle strict par philosophe, horloge de Lamport croissante, EATING avec les deux bonnes fourchettes
         Map<Integer, List<JsonNode>> byPhilo = new HashMap<>();
         for (JsonNode e : events) byPhilo.computeIfAbsent(e.get("philoId").asInt(), k -> new ArrayList<>()).add(e);

@@ -75,7 +75,7 @@ class TokenProtocolConcurrencyTest {
     }
 
     @ParameterizedTest(name = "N = {0}")
-    @ValueSource(ints = {2, 3, 5, 7})
+    @ValueSource(ints = {2, 3, 5, 7, 10})
     void demandesSimultanees_jamaisDeuxPhilosophesSurLaMemeFourchette(int n) throws Exception {
         AsyncNetwork net = new AsyncNetwork(n);
         int[] user = new int[n];                      // fourchette -> philosophe qui mange avec (0 = libre)
@@ -128,6 +128,12 @@ class TokenProtocolConcurrencyTest {
         }
         for (Future<?> f : loops) f.get(20, TimeUnit.SECONDS);
         retransmit.shutdownNow();
+        // Laisser arriver les derniers messages en route (un jeton en transit n'est pas perdu)
+        var pool = (java.util.concurrent.ScheduledThreadPoolExecutor) net.delivery;
+        long quietDeadline = System.currentTimeMillis() + 5000;
+        while ((!pool.getQueue().isEmpty() || pool.getActiveCount() > 0) && System.currentTimeMillis() < quietDeadline) {
+            Thread.sleep(10);
+        }
         net.delivery.shutdown();
         net.delivery.awaitTermination(5, TimeUnit.SECONDS);
         philosophers.shutdown();
@@ -143,5 +149,14 @@ class TokenProtocolConcurrencyTest {
         assertTrue(min >= 10, "chaque philosophe doit manger régulièrement, min=" + min);
         // Équité : personne n'est servi beaucoup moins que les autres (demande la plus ancienne d'abord)
         assertTrue(min * 3 >= max, "écart d'équité trop grand : min=" + min + " max=" + max);
+
+        // Au repos (plus personne n'a faim, plus aucun message en route) : chaque jeton existe exactement une fois
+        int[] owners = new int[n];
+        for (int p = 1; p <= n; p++) {
+            for (int f : net.philo[p].view().tokens()) owners[f]++;
+        }
+        for (int f = 0; f < n; f++) {
+            assertEquals(1, owners[f], "jeton de la fourchette " + f + " : ni perdu ni dupliqué");
+        }
     }
 }

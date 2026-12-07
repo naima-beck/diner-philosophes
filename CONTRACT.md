@@ -30,6 +30,8 @@ Variables d'environnement communes à tous les services :
 | `PHILO_COUNT` | Nombre N de philosophes | `5` |
 | `PEERS_URL_TEMPLATE` | Modèle d'adresse des pairs | `http://philosopher-{index}:8081` |
 | `SUPERVISOR_URL` | Adresse du superviseur (sections 2 et 3.1/3.2) | `http://supervisor-service:8090` |
+| `ZOOKEEPER_CONNECT` | Adresse de ZooKeeper pour le mode `zookeeper` (section 3.4) | `zookeeper:2181` |
+| `SUPERVISOR_LOCK` | Superviseur seulement : `false` retire le verrou (démonstration §3.1) | `true` |
 | `PHILOSOPHER_MODE` | Comportement du philosophe, **un seul à la fois** (tableau ci-dessous). Absent : `token`. Valeur inconnue : le philosophe refuse de démarrer | `token` |
 
 Valeurs de `PHILOSOPHER_MODE` :

@@ -16,6 +16,7 @@ x-philosopher: &philosopher
     PEERS_URL_TEMPLATE: "http://philosopher-{index}:8081"
     PHILOSOPHER_MODE: *mode
     SUPERVISOR_URL: "http://supervisor-service:8090"
+    ZOOKEEPER_CONNECT: "zookeeper:2181"   # mode zookeeper (§3.4)
 
 services:
   zookeeper:
