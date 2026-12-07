@@ -1,7 +1,7 @@
 # CONTRACT.md : contrat d'interface du projet
 
 > Ce document est la référence commune. Toute modification passe par une pull request relue par les 3 membres.
-> Les sections marquées **[À VALIDER C]** sont une proposition de départ : leur responsable peut les ajuster, à condition de prévenir les autres. La section 5 (protocole à jetons) a été relue et validée par les tests (`docs/analyse-tests.md`).
+> Toutes les sections sont validées : implémentées et vérifiées par les tests (`docs/analyse-tests.md`).
 
 ## 1. Vocabulaire et conventions
 
@@ -330,7 +330,7 @@ finDeRepas():
 - Délais de retransmission (2 s, 5 s) à ajuster selon les tests.
 - Besoin éventuel d'un champ `to` dans `/protocol/token` si le routage change.
 
-## 6. Section 5 : Master-Worker (bloc C) **[À VALIDER C]**
+## 6. Section 5 : Master-Worker (bloc C)
 
 Il n'y a **pas de service dédié** : le Master et les Workers sont des **philosophes** (énoncé : un philosophe joue le rôle de Master, les autres sont Workers). Les routes ci-dessous sont donc exposées par `philosopher-service` (port 8081), et le rôle est choisi au démarrage de chaque calcul.
 

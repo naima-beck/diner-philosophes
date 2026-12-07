@@ -6,11 +6,12 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 ## 1. Structure du projet
 
 * `monitor-service/` : Moniteur (consomme Kafka) + dashboard web.
-* `philosopher-service/` : Microservice des philosophes (dont le protocole à jetons, voir `LISEZMOI-PROTOCOLE.md`).
+* `philosopher-service/` : Microservice des philosophes : 5 modes (gâtés, superviseur naïf, superviseur avec verrou, protocole à jetons, ZooKeeper) et le Master-Worker.
 * `supervisor-service/` : Microservice du superviseur.
 * `docker-compose.yml` : Lancement local de tout le système.
 * `k8s/` : Déploiement Kubernetes.
 * `CONTRACT.md` : Contrat d'interface entre les services (Kafka, HTTP, protocole).
+* `docs/` : Analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
 
 ---
@@ -50,10 +51,10 @@ docker --version
 | Service | Port | Rôle | Santé |
 |---|---|---|---|
 | `monitor-service` | 8080 | Moniteur + dashboard (http://localhost:8080) | `/actuator/health` |
-| `philosopher-0` à `philosopher-4` | 8081 | Philosophes (protocole à jetons) | `/actuator/health` |
+| `philosopher-0` à `philosopher-4` | 8081 | Philosophes (mode choisi par `PHILOSOPHER_MODE`, voir §5) | `/actuator/health` |
 | `supervisor-service` | 8090 | Superviseur des fourchettes (sections 2 et 3) | `/actuator/health` |
 | `kafka` | 9092 (conteneurs), 29092 (depuis le Mac) | Événements et commandes | — |
-| `zookeeper` | 2181 (22181 depuis le Mac) | Utilisé par Kafka | — |
+| `zookeeper` | 2181 (22181 depuis le Mac) | Utilisé par Kafka, et par les philosophes en mode `zookeeper` (§3.4) | — |
 
 Les variables d'environnement (`PHILO_ID`, `PHILO_COUNT`, `PEERS_URL_TEMPLATE`, `SUPERVISOR_URL`…) sont décrites dans `CONTRACT.md` §1.
 
