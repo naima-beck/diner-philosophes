@@ -11,6 +11,7 @@ export function createInitialState() {
     forks: [],
     history: [],
     stats: { totalMeals: 0, maxWait: 0 },
+    mode: null,      // PHILOSOPHER_MODE, envoyé dans le snapshot
     hungrySince: {}, // philoId -> timestamp (ms) du dernier HUNGRY
     seq: 0,          // ordre d'arrivée au moniteur
     connection: CONNECTION.IDLE,
@@ -26,6 +27,7 @@ export function reduceSnapshot(state, snapshot) {
     forks: snapshot.forks ?? [],
     history,
     stats: snapshot.stats ?? { totalMeals: 0, maxWait: 0 },
+    mode: snapshot.mode ?? null,
     hungrySince: {},
     seq: history.reduce((max, entry) => Math.max(max, entry.seq), 0),
   };
@@ -69,7 +71,8 @@ export function reduceEvent(state, ev, { maxHistory = 200 } = {}) {
     ),
     forks: ev.forks ?? state.forks,
     history: [...state.history, entry].slice(-maxHistory),
-    stats: { totalMeals, maxWait },
+    // violations : total tenu par le moniteur, joint à chaque événement (CONTRACT.md §3)
+    stats: { ...state.stats, totalMeals, maxWait, violations: ev.violations ?? state.stats.violations },
     hungrySince,
     seq,
   };

@@ -9,13 +9,16 @@ export function buildLayout(root) {
             <p class="text-xs text-slate-500">Supervision temps réel · Synchronisation distribuée</p>
           </div>
         </div>
-        <div data-slot="status"></div>
+        <div class="flex items-center gap-3">
+          <div data-slot="mode"></div>
+          <div data-slot="status"></div>
+        </div>
       </header>
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0">
         <aside class="lg:col-span-3 flex flex-col gap-4 overflow-y-auto pr-1 min-h-0">
           <div data-slot="controls" class="flex shrink-0"></div>
-          <div data-slot="stats" class="flex flex-1 min-h-0"></div>
+          <div data-slot="stats" class="flex shrink-0"></div>
         </aside>
         <div data-slot="table" class="lg:col-span-6 flex min-h-0"></div>
         <div data-slot="history" class="lg:col-span-3 flex min-h-0"></div>
@@ -25,6 +28,7 @@ export function buildLayout(root) {
 
   const slot = (name) => root.querySelector(`[data-slot="${name}"]`);
   return {
+    mode: slot('mode'),
     status: slot('status'),
     controls: slot('controls'),
     stats: slot('stats'),

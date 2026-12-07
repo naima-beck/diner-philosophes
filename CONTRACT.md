@@ -1,7 +1,7 @@
 # CONTRACT.md : contrat d'interface du projet
 
 > Ce document est la référence commune. Toute modification passe par une pull request relue par les 3 membres.
-> Les sections marquées **[À VALIDER B]** sont une proposition de départ : le responsable du protocole distribué (bloc B) peut les ajuster, à condition de prévenir les autres.
+> Toutes les sections sont validées : implémentées et vérifiées par les tests (`docs/documentation/analyse-tests.md`).
 
 ## 1. Vocabulaire et conventions
 
@@ -30,6 +30,8 @@ Variables d'environnement communes à tous les services :
 | `PHILO_COUNT` | Nombre N de philosophes | `5` |
 | `PEERS_URL_TEMPLATE` | Modèle d'adresse des pairs | `http://philosopher-{index}:8081` |
 | `SUPERVISOR_URL` | Adresse du superviseur (sections 2 et 3.1/3.2) | `http://supervisor-service:8090` |
+| `ZOOKEEPER_CONNECT` | Adresse de ZooKeeper pour le mode `zookeeper` (section 3.4) | `zookeeper:2181` |
+| `SUPERVISOR_LOCK` | Superviseur seulement : `false` retire le verrou (démonstration §3.1) | `true` |
 | `PHILOSOPHER_MODE` | Comportement du philosophe, **un seul à la fois** (tableau ci-dessous). Absent : `token`. Valeur inconnue : le philosophe refuse de démarrer | `token` |
 
 Valeurs de `PHILOSOPHER_MODE` :
@@ -40,9 +42,9 @@ Valeurs de `PHILOSOPHER_MODE` :
 | `supervisor` | §2 | Superviseur naïf : demande sa fourchette de droite, la garde, puis celle de gauche (`/forks/{id}/acquire`). Peut se bloquer | Axelle |
 | `supervisor-lock` | §3.1, §3.2 | Demande les deux fourchettes d'un coup, tout ou rien (`/forks/acquire-both`). Ne se bloque jamais | Axelle |
 | `token` | §3.3 | Protocole à jetons entre philosophes (§5 de ce contrat) | Naïma |
-| `zookeeper` | §3.4 | Verrou distribué ZooKeeper / Curator | Antonin |
+| `zookeeper` | §3.4 | Un verrou ZooKeeper (Curator) par fourchette, les deux pris dans un ordre fixe (§4.1). Ne se bloque jamais | Antonin |
 
-Le **moniteur lit aussi `PHILOSOPHER_MODE`** : en mode `free`, un `EATING` sans fourchette n'est pas une violation. Dans `docker-compose.yml`, le mode se règle à un seul endroit (`x-mode`) ; en Kubernetes, dans la ConfigMap `diner-config`.
+Le **moniteur lit aussi `PHILOSOPHER_MODE`** : en mode `free`, un `EATING` sans fourchette n'est pas une violation. Avec Docker Compose, le mode vient de la variable `PHILOSOPHER_MODE` (défaut `token`) : `PHILOSOPHER_MODE=supervisor docker compose up -d` ; en Kubernetes, dans la ConfigMap `diner-config`.
 
 En mode `supervisor`, `PHILOSOPHER_SUPERVISOR_BETWEEN_FORKS_MS` (défaut `1000`) fixe la pause entre la 1re et la 2de fourchette. Elle élargit la fenêtre où chacun tient une seule fourchette, pour que l'interblocage arrive vite pendant une démonstration.
 
@@ -79,7 +81,7 @@ La clé `philoId` garantit que les événements d'un même philosophe restent **
 
 Règles :
 - Cycle strict par philosophe : `HUNGRY` puis `EATING` puis `DONE` puis `HUNGRY`... En mode `supervisor`, `HUNGRY` peut être émis deux fois de suite (avant puis après la 1re fourchette) : le moniteur garde l'heure du premier pour mesurer l'attente.
-- Un philosophe publie `DONE` **avant** de rendre ses fourchettes : un voisin ne peut pas annoncer `EATING` avec une fourchette encore déclarée par lui.
+- Un philosophe publie `DONE` **avant** de rendre ses fourchettes, et attend que Kafka l'ait reçu (dans tous les modes, jetons compris) : un voisin ne peut pas annoncer `EATING` avec une fourchette encore déclarée par lui.
 - `EATING` n'est émis que lorsque le philosophe détient bien ses deux fourchettes.
 - **Pourquoi `heldForks` et pas l'état global ?** Un philosophe d'un système distribué ne connaît pas l'état des autres. Le **monitor-service** reconstruit l'état global des fourchettes à partir des `heldForks` de chacun, puis l'envoie au navigateur au format ci-dessous (section 3).
 - Si deux philosophes déclarent la même fourchette en même temps, le moniteur doit le signaler dans ses logs (`VIOLATION_EXCLUSION_MUTUELLE`). C'est un excellent contrôle automatique pour les tests de concurrence.
@@ -120,9 +122,12 @@ Deux types d'événements SSE.
   ],
   "forks": [ { "id": 0, "holder": 2 }, { "id": 1, "holder": 2 }, { "id": 2, "holder": null } ],
   "history": [ { "seq": 1, "philoId": 1, "name": "Hannah Arendt", "event": "DONE", "clock": 12, "avatar": "assets/philo-1.png" } ],
-  "stats": { "totalMeals": 0, "maxWait": 0 }
+  "stats": { "totalMeals": 0, "maxWait": 0, "violations": 0 },
+  "mode": "token"
 }
 ```
+
+`mode` est le `PHILOSOPHER_MODE` lu par le moniteur ; le dashboard l'affiche en haut (section du sujet et nom du mode).
 
 **`philo-event`** : un par événement Kafka, enrichi par le moniteur.
 
@@ -130,11 +135,12 @@ Deux types d'événements SSE.
 {
   "philoId": 2, "event": "EATING", "clock": 46,
   "timestamp": "2026-10-25T18:42:00.123Z",
-  "forks": [ { "id": 0, "holder": 2 }, { "id": 1, "holder": 2 }, { "id": 2, "holder": null } ]
+  "forks": [ { "id": 0, "holder": 2 }, { "id": 1, "holder": 2 }, { "id": 2, "holder": null } ],
+  "violations": 0
 }
 ```
 
-Le champ `forks` est l'état global **reconstruit par le moniteur** (c'est ce que lit `app.js`). `state` vaut `PENSER`, `AVOIR_FAIM` ou `MANGER`.
+`violations` est le total des violations depuis le dernier `RESET` : le compteur du dashboard suit sans attendre un nouveau `snapshot`. Le champ `forks` est l'état global **reconstruit par le moniteur** (c'est ce que lit `app.js`). `state` vaut `PENSER`, `AVOIR_FAIM` ou `MANGER`.
 
 
 ## 4. Sections 2, 3.1 et 3.2 : superviseur (bloc A)
@@ -148,9 +154,19 @@ Le superviseur détient l'état des N fourchettes. Les philosophes l'interrogent
 | POST | `/forks/acquire-both` | `{ "philoId": 2, "forks": [1, 2] }` | `200 {"granted": true}` ou `409 {"granted": false, "holder": 3}` (**tout ou rien**, pour la version avec verrou 3.2) ; `400` si `forks` n'a pas deux valeurs distinctes de `0..N-1` |
 | GET | `/forks` | | `[{ "id": 0, "holder": 2 }, ...]` |
 
-Les philosophes de cette phase publient les mêmes événements Kafka que partout ailleurs (section 2.1). Toutes les routes sont exécutées sous `synchronized` : vérifier puis réserver se fait sans qu'une autre requête puisse s'intercaler. Sur `RESET`, chaque philosophe rend lui-même ses fourchettes ; le superviseur n'écoute pas Kafka.
+Les philosophes de cette phase publient les mêmes événements Kafka que partout ailleurs (section 2.1). Toutes les routes sont exécutées sous `synchronized` : vérifier puis réserver se fait sans qu'une autre requête puisse s'intercaler. Pour le §3.1, `SUPERVISOR_LOCK=false` retire ce verrou : deux requêtes simultanées peuvent alors obtenir la même fourchette (démontré par `ForkControllerTest`). Sur `RESET`, chaque philosophe rend lui-même ses fourchettes ; le superviseur n'écoute pas Kafka.
 
-## 5. Section 3.3 : protocole à jetons **[À VALIDER B]**
+### 4.1 Section 3.4 : verrou distribué ZooKeeper
+
+Même boucle de philosophe que `supervisor-lock` (mêmes événements Kafka, même `RESET`), mais sans superviseur : la fourchette `i` est un verrou Curator `InterProcessMutex` sur le nœud `/diner/forks/i` du ZooKeeper déjà utilisé par Kafka (`zookeeper.connect`, défaut `zookeeper:2181`).
+
+- **Exclusion mutuelle** : prendre le verrou crée un nœud éphémère séquentiel ; seul le plus petit numéro détient la fourchette, les autres attendent dans l'ordre d'arrivée (verrou équitable).
+- **Pas d'interblocage** : les deux fourchettes sont toujours prises **la plus petite d'abord**. Personne ne tient une grande fourchette en attendant une petite, donc pas d'attente circulaire.
+- **Panne** : session ZooKeeper de 20 s. Si un philosophe tombe, ses nœuds éphémères sont supprimés à l'expiration de sa session et ses fourchettes redeviennent libres. (Avec les jetons, §5, un jeton détenu par un philosophe tombé est perdu.)
+- Attente maximale de 300 ms par tentative ; la boucle réessaie, ce qui laisse un `RESET` être pris en compte vite.
+- **Limite** : un philosophe figé plus longtemps que sa session (machine saturée) perd ses verrous sans le savoir ; un autre peut alors prendre la même fourchette. Observé une fois sous Docker avec une charge de 20 et une session de 10 s. Log `SESSION_PERDUE`. La parade complète serait un jeton de clôture (fencing token).
+
+## 5. Section 3.3 : protocole à jetons
 
 ### 5.1 Nom et principe
 
@@ -285,7 +301,7 @@ finDeRepas():
 3. Fin du repas de P1 : `F0` va à P2 (plus petite demande), `F2` va à P3. P2 a `F0` et `F1` : il mange.
 4. Fin du repas de P2 : `F1` va à P3. P3 a `F1` et `F2` : il mange. Ordre `P1, P2, P3` : le plus ancien passe d'abord et personne ne reste bloqué.
 
-### 5.9 Ce que les tests (bloc B / Antonin) doivent vérifier
+### 5.9 Ce que les tests vérifient (correspondance point par point : `docs/documentation/analyse-tests.md` §2)
 
 - `request` reçue deux fois, ou en retard (`ts <= lastDone`) : rien ne change. `token` avec `epoch` déjà vu : ignoré.
 - Détenteur de jeton qui pense : cède immédiatement à la plus petite demande. Détenteur qui mange : ne cède pas, et cède à la fin du repas.
@@ -314,7 +330,7 @@ finDeRepas():
 - Délais de retransmission (2 s, 5 s) à ajuster selon les tests.
 - Besoin éventuel d'un champ `to` dans `/protocol/token` si le routage change.
 
-## 6. Section 5 : Master-Worker (bloc C) **[À VALIDER C]**
+## 6. Section 5 : Master-Worker (bloc C)
 
 Il n'y a **pas de service dédié** : le Master et les Workers sont des **philosophes** (énoncé : un philosophe joue le rôle de Master, les autres sont Workers). Les routes ci-dessous sont donc exposées par `philosopher-service` (port 8081), et le rôle est choisi au démarrage de chaque calcul.
 
@@ -324,6 +340,10 @@ Il n'y a **pas de service dédié** : le Master et les Workers sont des **philos
 | Méthode | Route | Rôle qui la sert | Corps | Réponse |
 |---|---|---|---|---|
 | POST | `/graph/degrees` | Master (celui qui reçoit l'appel) | `{ "nodes": ["a", ...], "edges": [["a","b"], ...] }` | `200 {"masterId": 1, "degrees": {"a": 3, ...}}` ; `503` si une tâche n'a pu être rendue par aucun Worker |
+| POST | `/graph/reachable` | Master (celui qui reçoit l'appel) | `{ "nodes": [..] (facultatif), "edges": [["a","b"], ...] (orientées), "source": "a" }` | `200 {"source": "a", "reachable": ["a", ...], "rounds": 3, "workers": 4, "reassignments": 0}` ; `400` si la source est inconnue ou une arête invalide |
+| POST | `/graph/reach/load` | Worker | `{ "key": "job-partition", "edges": [[u,v], ...] }` | `200` |
+| POST | `/graph/reach/expand` | Worker | `{ "key": "job-partition", "frontier": ["u", ...] }` | `200 {"neighbors": ["v", ...]}` ; `404` si la partition est inconnue |
+| POST | `/graph/reach/drop` | Worker | `{ "jobId": "job" }` | `200` |
 | POST | `/tasks` | Worker | `{ "taskId": "t-12", "partition": 3, "nodes": [..], "edges": [[u,v], ...], "masterUrl": "http://philosopher-0:8081" }` | `202` |
 | POST | `/results` | Master | `{ "taskId": "t-12", "degrees": { "u": 3, "v": 1 } }` | `200` |
 | GET | `/health` | tous | | `200` |
@@ -344,6 +364,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.4` (1.4 : le moniteur lit `PHILOSOPHER_MODE` ; second `HUNGRY` en mode `supervisor` ; `DONE` avant de rendre les fourchettes ; `400` du superviseur ; route `/graph/degrees`, `masterUrl` et relance vers un autre Worker, §6. 1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.5` (1.5 : mode `zookeeper` (§4.1) ; accessibilité `/graph/reachable` (§6) ; le mode se choisit par la variable `PHILOSOPHER_MODE` dans Docker Compose ; champs SSE ajoutés `mode` (snapshot) et `violations` (philo-event). 1.4 : le moniteur lit `PHILOSOPHER_MODE` ; second `HUNGRY` en mode `supervisor` ; `DONE` avant de rendre les fourchettes ; `400` du superviseur ; route `/graph/degrees`, `masterUrl` et relance vers un autre Worker, §6. 1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).

@@ -6,12 +6,57 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 ## 1. Structure du projet
 
 * `monitor-service/` : Moniteur (consomme Kafka) + dashboard web.
-* `philosopher-service/` : Microservice des philosophes (dont le protocole à jetons, voir `LISEZMOI-PROTOCOLE.md`).
+* `philosopher-service/` : Microservice des philosophes : 5 modes (gâtés, superviseur naïf, superviseur avec verrou, protocole à jetons, ZooKeeper) et le Master-Worker.
 * `supervisor-service/` : Microservice du superviseur.
 * `docker-compose.yml` : Lancement local de tout le système.
 * `k8s/` : Déploiement Kubernetes.
 * `CONTRACT.md` : Contrat d'interface entre les services (Kafka, HTTP, protocole).
+* `docs/` : Rapport du projet (PDF), énoncé du sujet (`enonceProjet.pdf`), `documentation/` (analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons) et `captures/`.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
+
+### Organisation du code
+
+Chaque service range son code par thème : un dossier par mode ou par responsabilité.
+Les tests suivent la même arborescence que le code qu'ils testent.
+
+```
+philosopher-service/src/main/java/com/projet/philosopher/
+├── PhilosopherServiceApplication.java   point d'entrée Spring Boot
+├── common/          commun à tous les modes : choix du mode, état d'un philosophe, numéros des fourchettes
+├── events/          publication des événements Kafka (philosopher-events), utilisée par tous les modes
+├── free/            §1   philosophes gâtés (mode free)
+├── supervisor/      §2, §3.1, §3.2   philosophes qui demandent leurs fourchettes au superviseur
+├── zookeeper/       §3.4 verrou distribué Curator, une fourchette = un verrou
+├── token/           §3.3 protocole à jetons (horloge de Lamport, cession, RESET)
+│   ├── message/     messages échangés entre philosophes (demande, jeton, fin de repas)
+│   └── network/     envoi HTTP entre pairs, avec réessais, et routes /protocol/*
+└── masterworker/    §5   calculs répartis sur les philosophes
+    ├── degrees/     degrés des sommets d'un graphe
+    └── reachability/ accessibilité dans un graphe orienté
+
+philosopher-service/src/test/java/com/projet/philosopher/
+└── mêmes dossiers, plus benchmark/ (comparaison jetons / ZooKeeper, lancée avec -Dperf=true)
+
+supervisor-service/src/main/java/com/projet/supervisor/
+├── SupervisorServiceApplication.java
+└── fork/            attribution des fourchettes (avec ou sans verrou)
+
+monitor-service/src/main/java/com/projet/monitor/
+├── MonitorServiceApplication.java
+├── messaging/       Kafka : lecture des événements, envoi des commandes
+├── model/           objets échangés (événements, commandes, vues pour le tableau de bord)
+├── state/           état de la table, détection des violations, statistiques
+├── service/         orchestration : événement reçu -> état -> diffusion SSE
+├── sse/             diffusion en direct vers le navigateur
+├── web/             routes HTTP (état, flux SSE, commandes START/STOP/RESET)
+└── dev/             faux philosophes pour développer le tableau de bord sans Kafka
+
+monitor-service/src/main/resources/static/src/   tableau de bord (JavaScript)
+├── core/            store et reducers (état de l'interface)
+├── data/            contrat, validation, sources live (SSE, commandes HTTP)
+├── bootstrap/ config/ mocks/
+└── ui/              layout, composants (table, historique, statistiques, contrôles, badges), utilitaires
+```
 
 ---
 
@@ -50,10 +95,10 @@ docker --version
 | Service | Port | Rôle | Santé |
 |---|---|---|---|
 | `monitor-service` | 8080 | Moniteur + dashboard (http://localhost:8080) | `/actuator/health` |
-| `philosopher-0` à `philosopher-4` | 8081 | Philosophes (protocole à jetons) | `/actuator/health` |
+| `philosopher-0` à `philosopher-4` | 8081 | Philosophes (mode choisi par `PHILOSOPHER_MODE`, voir §5) | `/actuator/health` |
 | `supervisor-service` | 8090 | Superviseur des fourchettes (sections 2 et 3) | `/actuator/health` |
 | `kafka` | 9092 (conteneurs), 29092 (depuis le Mac) | Événements et commandes | — |
-| `zookeeper` | 2181 (22181 depuis le Mac) | Utilisé par Kafka | — |
+| `zookeeper` | 2181 (22181 depuis le Mac) | Utilisé par Kafka, et par les philosophes en mode `zookeeper` (§3.4) | — |
 
 Les variables d'environnement (`PHILO_ID`, `PHILO_COUNT`, `PEERS_URL_TEMPLATE`, `SUPERVISOR_URL`…) sont décrites dans `CONTRACT.md` §1.
 
@@ -93,7 +138,12 @@ Le compteur `violations` est aussi visible sur le dashboard et dans `curl localh
 
 ### Changer de mode (sections du sujet)
 
-Le mode se règle à un seul endroit, en haut de `docker-compose.yml` : `x-mode: &mode "token"`. Puis `docker compose up -d` (le moniteur et les philosophes redémarrent).
+Une seule commande ; seuls les philosophes et le moniteur redémarrent (Kafka reste allumé) :
+
+```bash
+PHILOSOPHER_MODE=supervisor docker compose up -d   # free | supervisor | supervisor-lock | token | zookeeper
+docker compose up -d                               # retour au mode par défaut : token
+```
 
 | Mode | Section | Ce qu'on doit voir sur le dashboard |
 |---|---|---|
@@ -101,8 +151,10 @@ Le mode se règle à un seul endroit, en haut de `docker-compose.yml` : `x-mode:
 | `supervisor` | §2 | Après quelques secondes, les 5 ont faim et tiennent chacun une fourchette : **interblocage**. RESET débloque |
 | `supervisor-lock` | §3.1, §3.2 | Les philosophes mangent sans jamais se bloquer, 0 violation |
 | `token` | §3.3 | Protocole à jetons, 0 violation |
+| `zookeeper` | §3.4 | Verrous ZooKeeper, les philosophes mangent sans se bloquer, 0 violation |
 
 État des fourchettes vu par le superviseur (modes `supervisor` et `supervisor-lock`) : `curl localhost:8090/forks`.
+Verrous ZooKeeper (mode `zookeeper`) : `docker compose exec zookeeper zookeeper-shell localhost:2181 ls -R /diner/forks`.
 
 Master-Worker (§5), degrés d'un graphe, depuis n'importe quel mode : le philosophe appelé devient Master.
 
@@ -111,6 +163,15 @@ docker compose exec philosopher-0 curl -s -X POST localhost:8081/graph/degrees \
   -H 'Content-Type: application/json' \
   -d '{"nodes":["a","b","c","d"],"edges":[["a","b"],["a","c"],["b","c"],["c","d"]]}'
 # {"masterId":1,"degrees":{"a":2,"b":2,"c":3,"d":1}}
+```
+
+Accessibilité (§5) dans un graphe orienté : quels sommets peut-on atteindre depuis `a` ?
+
+```bash
+docker compose exec philosopher-0 curl -s -X POST localhost:8081/graph/reachable \
+  -H 'Content-Type: application/json' \
+  -d '{"edges":[["a","b"],["b","c"],["d","a"]],"source":"a"}'
+# {"source":"a","reachable":["a","b","c"],"rounds":3,"workers":4,"reassignments":0}
 ```
 
 Tout éteindre :
@@ -128,6 +189,21 @@ Pour compiler l'intégralité des modules et exécuter les tests :
 ```bash
 mvn clean verify
 ```
+
+Le test d'intégration (`TokenProtocolIntegrationTest`) lance Kafka dans Docker avec Testcontainers ; sans Docker, il est ignoré.
+
+Documents du projet :
+
+| Document | Contenu |
+|---|---|
+| `docs/Rapport_Java_EE_-_Beck_Biette_Le_Poul.pdf` | **Rapport du projet** : architecture, chaque version du philosophe, moniteur, Master-Worker, déploiement, tests et résultats |
+| `docs/enonceProjet.pdf` | Énoncé du sujet |
+| `docs/documentation/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
+| `docs/documentation/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
+| `docs/documentation/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
+| `docs/documentation/master-worker.md` | Master-Worker (§5) : degrés et accessibilité, partitionnement, pannes, mesures |
+| `docs/documentation/LISEZMOI-PROTOCOLE.md` | Guide du code du protocole à jetons (§3.3) : où se trouve chaque partie |
+| `docs/captures/` | Captures d'écran du tableau de bord (interblocage du superviseur naïf…) |
 
 ---
 

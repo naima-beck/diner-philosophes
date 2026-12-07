@@ -42,6 +42,8 @@ public final class MonitorState {
     private final int maxHistory;
     /** false en mode « free » (§1) : pas de fourchettes partagées, manger avec 0 fourchette est normal. */
     private final boolean sharedForks;
+    /** PHILOSOPHER_MODE en cours, renvoyé dans le snapshot pour le dashboard (null si inconnu). */
+    private final String mode;
 
     private final Map<Integer, String> states = new HashMap<>();
     private final Map<Integer, Integer> clocks = new HashMap<>();
@@ -63,9 +65,19 @@ public final class MonitorState {
      *                    false pour le mode « free » (philosophes gâtés, CONTRACT.md §1)
      */
     public MonitorState(List<PhilosopherInfo> roster, int maxHistory, boolean sharedForks) {
+        this(roster, maxHistory, sharedForks, null);
+    }
+
+    /** @param mode PHILOSOPHER_MODE ; en mode « free », les fourchettes ne sont pas partagées. */
+    public MonitorState(List<PhilosopherInfo> roster, int maxHistory, String mode) {
+        this(roster, maxHistory, !"free".equalsIgnoreCase(mode.trim()), mode.trim());
+    }
+
+    private MonitorState(List<PhilosopherInfo> roster, int maxHistory, boolean sharedForks, String mode) {
         this.roster = List.copyOf(roster);
         this.maxHistory = maxHistory;
         this.sharedForks = sharedForks;
+        this.mode = mode;
         for (PhilosopherInfo info : roster) {
             infoById.put(info.id(), info);
         }
@@ -176,7 +188,7 @@ public final class MonitorState {
             history.remove(0);
         }
 
-        return ApplyResult.accepted(new PhiloEventOut(id, message.event(), message.clock(), timestamp.toString(), forks()), problems);
+        return ApplyResult.accepted(new PhiloEventOut(id, message.event(), message.clock(), timestamp.toString(), forks(), violations), problems);
     }
 
     /** Photo complète de l'état. */
@@ -185,7 +197,7 @@ public final class MonitorState {
         for (PhilosopherInfo info : roster) {
             views.add(new PhilosopherView(info.id(), info.name(), states.get(info.id()), clocks.get(info.id()), info.avatar()));
         }
-        return new Snapshot(views, forks(), List.copyOf(history), new Stats(totalMeals, maxWait, violations));
+        return new Snapshot(views, forks(), List.copyOf(history), new Stats(totalMeals, maxWait, violations), mode);
     }
 
     /**

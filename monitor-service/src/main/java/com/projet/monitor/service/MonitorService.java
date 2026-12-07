@@ -39,8 +39,7 @@ public class MonitorService {
         this.mapper = mapper;
         this.hub = hub;
         // En mode « free » (§1), les philosophes mangent sans fourchette : ce n'est pas une violation.
-        boolean sharedForks = !"free".equalsIgnoreCase(philosopherMode.trim());
-        this.state = new MonitorState(Roster.of(philoCount), MAX_HISTORY, sharedForks);
+        this.state = new MonitorState(Roster.of(philoCount), MAX_HISTORY, philosopherMode);
         log.info("Moniteur prêt pour {} philosophes, mode {}", philoCount, philosopherMode);
     }
 

@@ -2,6 +2,7 @@ import { mountControlsPanel } from './components/controls/controlsPanel.js';
 import { mountHistoryPanel } from './components/history/historyPanel.js';
 import { mountStatsPanel } from './components/stats/statsPanel.js';
 import { mountStatusBadge } from './components/status/statusBadge.js';
+import { mountModeBadge } from './components/status/modeBadge.js';
 import { mountTable } from './components/table/tableComponent.js';
 import { buildLayout } from './layout/appLayout.js';
 
@@ -18,6 +19,7 @@ export function mountUi({ root, store, commands }) {
   const slots = buildLayout(root);
 
   const components = [
+    mountModeBadge(slots.mode),
     mountStatusBadge(slots.status),
     mountControlsPanel(slots.controls, { commands }),
     mountStatsPanel(slots.stats),
