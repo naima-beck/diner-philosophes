@@ -11,7 +11,7 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 * `docker-compose.yml` : Lancement local de tout le système.
 * `k8s/` : Déploiement Kubernetes.
 * `CONTRACT.md` : Contrat d'interface entre les services (Kafka, HTTP, protocole).
-* `docs/` : Rapport du projet (PDF), `documentation/` (analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons) et `captures/`.
+* `docs/` : Rapport du projet (PDF), énoncé du sujet (`enonceProjet.pdf`), `documentation/` (analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons) et `captures/`.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
 
 ### Organisation du code
@@ -197,6 +197,7 @@ Documents du projet :
 | Document | Contenu |
 |---|---|
 | `docs/Rapport_Java_EE_-_Beck_Biette_Le_Poul.pdf` | **Rapport du projet** : architecture, chaque version du philosophe, moniteur, Master-Worker, déploiement, tests et résultats |
+| `docs/enonceProjet.pdf` | Énoncé du sujet |
 | `docs/documentation/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
 | `docs/documentation/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
 | `docs/documentation/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
