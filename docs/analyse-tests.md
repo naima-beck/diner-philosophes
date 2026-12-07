@@ -1,6 +1,6 @@
 # Stratégie de tests et analyse des résultats (§4 du sujet)
 
-Tout se lance avec `mvn test` (116 tests ; plus 2 mesures de performance ignorées par défaut, à lancer avec `-Dperf=true` : Master-Worker et comparaison jetons / ZooKeeper). Le test d'intégration Kafka a besoin de Docker ; sans Docker, il est ignoré. La CI GitHub Actions lance tout à chaque pull request.
+Tout se lance avec `mvn test` (122 tests ; plus 2 mesures de performance ignorées par défaut, à lancer avec `-Dperf=true` : Master-Worker et comparaison jetons / ZooKeeper). Le test d'intégration Kafka a besoin de Docker ; sans Docker, il est ignoré. La CI GitHub Actions lance tout à chaque pull request.
 
 ## 1. Ce qui est testé, par catégorie du sujet
 

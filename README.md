@@ -121,6 +121,15 @@ docker compose exec philosopher-0 curl -s -X POST localhost:8081/graph/degrees \
 # {"masterId":1,"degrees":{"a":2,"b":2,"c":3,"d":1}}
 ```
 
+Accessibilité (§5) dans un graphe orienté : quels sommets peut-on atteindre depuis `a` ?
+
+```bash
+docker compose exec philosopher-0 curl -s -X POST localhost:8081/graph/reachable \
+  -H 'Content-Type: application/json' \
+  -d '{"edges":[["a","b"],["b","c"],["d","a"]],"source":"a"}'
+# {"source":"a","reachable":["a","b","c"],"rounds":3,"workers":4,"reassignments":0}
+```
+
 Tout éteindre :
 
 ```bash

@@ -36,7 +36,9 @@ suivant, jusqu'à 3 Workers différents. Si le premier Worker était seulement l
 son résultat arrive en double : le `taskId` le fait ignorer, les degrés ne sont pas comptés deux fois.
 Test : `MasterWorkerTest.workerTombe_laTacheEstRelanceeSurUnAutreWorker`.
 
-## Accessibilité dans un graphe : proposition de parallélisation
+## Accessibilité dans un graphe : parallélisation
+
+**Implémentée** pour le graphe orienté : `ReachabilityService`, route `POST /graph/reachable`, tests dans `ReachabilityTest`.
 
 Question : depuis un sommet `s`, quels sommets peut-on atteindre ?
 
@@ -53,6 +55,19 @@ les degrés : une arête va au Worker de son sommet source).
 
 Il faut autant de tours que la plus grande distance depuis `s`. Chaque tour coûte un message par Worker.
 Les tours sont synchrones : le Master attend tous les Workers avant le tour suivant.
+
+Dans l'implémentation, chaque Worker reçoit sa partition une seule fois (`/graph/reach/load`), puis seulement
+les sommets de la frontière à chaque tour (`/graph/reach/expand`) : les arêtes ne voyagent pas à chaque tour.
+
+**Pannes.** Étendre une frontière est une fonction pure : mêmes sommets, mêmes voisins. On peut donc la
+redemander sans risque de compter deux fois. Si un Worker ne répond pas (refus ou plus de 2 s), sa partition
+est rechargée sur le Worker suivant ; si plus aucun ne répond, le Master l'étend lui-même. Le résultat reste
+exact, seul le temps augmente. Vérifié par `ReachabilityTest` : même résultat qu'un parcours local avec 1, 2
+et 4 Workers, avec un Worker qui tombe en plein calcul, et sans aucun Worker.
+
+**Limites du parallélisme.** Le nombre de tours dépend de la forme du graphe (une longue chaîne de 1 000
+sommets demande 1 000 tours, chacun avec un aller-retour réseau), pas de sa taille. Le calcul n'est rentable
+que si le graphe est large et peu profond, et si chaque partition est assez grosse pour couvrir le coût des messages.
 
 ### Graphe non orienté : composantes connexes en un seul tour
 

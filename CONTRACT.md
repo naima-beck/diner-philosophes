@@ -340,6 +340,10 @@ Il n'y a **pas de service dédié** : le Master et les Workers sont des **philos
 | Méthode | Route | Rôle qui la sert | Corps | Réponse |
 |---|---|---|---|---|
 | POST | `/graph/degrees` | Master (celui qui reçoit l'appel) | `{ "nodes": ["a", ...], "edges": [["a","b"], ...] }` | `200 {"masterId": 1, "degrees": {"a": 3, ...}}` ; `503` si une tâche n'a pu être rendue par aucun Worker |
+| POST | `/graph/reachable` | Master (celui qui reçoit l'appel) | `{ "nodes": [..] (facultatif), "edges": [["a","b"], ...] (orientées), "source": "a" }` | `200 {"source": "a", "reachable": ["a", ...], "rounds": 3, "workers": 4, "reassignments": 0}` ; `400` si la source est inconnue ou une arête invalide |
+| POST | `/graph/reach/load` | Worker | `{ "key": "job-partition", "edges": [[u,v], ...] }` | `200` |
+| POST | `/graph/reach/expand` | Worker | `{ "key": "job-partition", "frontier": ["u", ...] }` | `200 {"neighbors": ["v", ...]}` ; `404` si la partition est inconnue |
+| POST | `/graph/reach/drop` | Worker | `{ "jobId": "job" }` | `200` |
 | POST | `/tasks` | Worker | `{ "taskId": "t-12", "partition": 3, "nodes": [..], "edges": [[u,v], ...], "masterUrl": "http://philosopher-0:8081" }` | `202` |
 | POST | `/results` | Master | `{ "taskId": "t-12", "degrees": { "u": 3, "v": 1 } }` | `200` |
 | GET | `/health` | tous | | `200` |
@@ -360,6 +364,6 @@ Règles :
 
 ## 8. Gestion du contrat
 
-- Version du contrat : `1.5` (1.5 : mode `zookeeper` (§4.1) ; le mode se choisit par la variable `PHILOSOPHER_MODE` dans Docker Compose ; champs SSE ajoutés `mode` (snapshot) et `violations` (philo-event). 1.4 : le moniteur lit `PHILOSOPHER_MODE` ; second `HUNGRY` en mode `supervisor` ; `DONE` avant de rendre les fourchettes ; `400` du superviseur ; route `/graph/degrees`, `masterUrl` et relance vers un autre Worker, §6. 1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
+- Version du contrat : `1.5` (1.5 : mode `zookeeper` (§4.1) ; accessibilité `/graph/reachable` (§6) ; le mode se choisit par la variable `PHILOSOPHER_MODE` dans Docker Compose ; champs SSE ajoutés `mode` (snapshot) et `violations` (philo-event). 1.4 : le moniteur lit `PHILOSOPHER_MODE` ; second `HUNGRY` en mode `supervisor` ; `DONE` avant de rendre les fourchettes ; `400` du superviseur ; route `/graph/degrees`, `masterUrl` et relance vers un autre Worker, §6. 1.3 : `PHILOSOPHER_MODE` remplace `PHILOSOPHER_PROTOCOL_ENABLED` ; un seul mode actif. 1.2 : champ `gen` sur `RESET` et sur les trois messages du protocole, réponse `409`, §5.10. 1.1 : §5 réécrit. `/protocol/release` porte `reqTs` au lieu de `forkId`, `/protocol/token` porte `epoch`. Le brouillon 3.3 est supprimé. Ajout : règle anti-fantôme à la réception d'un jeton, `epochs` dans `/protocol/state`, variable `PHILOSOPHER_PROTOCOL_ENABLED`). Toute modification incompatible incrémente la version et est annoncée à l'équipe.
 - Les tests d'intégration vérifient ce contrat (schéma JSON des événements, codes de retour).
 - Répartition des responsabilités : bloc A (sections 4), bloc B (section 5), bloc C (section 6, dans `philosopher-service`), plateforme et moniteur (sections 1, 2, 3, 7).
