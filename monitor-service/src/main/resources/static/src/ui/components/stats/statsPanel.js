@@ -12,7 +12,7 @@ const kpiCard = (role, label, initial, accentClass) => `
 
 export function mountStatsPanel(slot) {
   slot.innerHTML = `
-    <section class="w-full bg-white rounded-xl shadow-sm border border-slate-200/80 p-4 flex flex-col justify-between gap-4">
+    <section class="w-full bg-white rounded-xl shadow-sm border border-slate-200/80 p-4 flex flex-col gap-4">
       <div>
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Statistiques en direct</h2>
@@ -30,9 +30,9 @@ export function mountStatsPanel(slot) {
         </div>
       </div>
 
-      <div class="border-t border-slate-100 pt-3 flex-1 flex flex-col min-h-0">
+      <div class="border-t border-slate-100 pt-3">
         <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2.5">Équité par philosophe</h3>
-        <div data-stat="per-philo" class="space-y-2.5 overflow-y-auto pr-1"></div>
+        <div data-stat="per-philo" class="space-y-2.5"></div>
       </div>
     </section>
   `;

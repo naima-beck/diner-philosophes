@@ -18,7 +18,7 @@ export function buildLayout(root) {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0">
         <aside class="lg:col-span-3 flex flex-col gap-4 overflow-y-auto pr-1 min-h-0">
           <div data-slot="controls" class="flex shrink-0"></div>
-          <div data-slot="stats" class="flex flex-1 min-h-0"></div>
+          <div data-slot="stats" class="flex shrink-0"></div>
         </aside>
         <div data-slot="table" class="lg:col-span-6 flex min-h-0"></div>
         <div data-slot="history" class="lg:col-span-3 flex min-h-0"></div>
