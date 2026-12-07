@@ -1,7 +1,7 @@
 # CONTRACT.md : contrat d'interface du projet
 
 > Ce document est la référence commune. Toute modification passe par une pull request relue par les 3 membres.
-> Toutes les sections sont validées : implémentées et vérifiées par les tests (`docs/analyse-tests.md`).
+> Toutes les sections sont validées : implémentées et vérifiées par les tests (`docs/documentation/analyse-tests.md`).
 
 ## 1. Vocabulaire et conventions
 
@@ -301,7 +301,7 @@ finDeRepas():
 3. Fin du repas de P1 : `F0` va à P2 (plus petite demande), `F2` va à P3. P2 a `F0` et `F1` : il mange.
 4. Fin du repas de P2 : `F1` va à P3. P3 a `F1` et `F2` : il mange. Ordre `P1, P2, P3` : le plus ancien passe d'abord et personne ne reste bloqué.
 
-### 5.9 Ce que les tests vérifient (correspondance point par point : `docs/analyse-tests.md` §2)
+### 5.9 Ce que les tests vérifient (correspondance point par point : `docs/documentation/analyse-tests.md` §2)
 
 - `request` reçue deux fois, ou en retard (`ts <= lastDone`) : rien ne change. `token` avec `epoch` déjà vu : ignoré.
 - Détenteur de jeton qui pense : cède immédiatement à la plus petite demande. Détenteur qui mange : ne cède pas, et cède à la fin du repas.

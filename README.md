@@ -11,7 +11,7 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 * `docker-compose.yml` : Lancement local de tout le système.
 * `k8s/` : Déploiement Kubernetes.
 * `CONTRACT.md` : Contrat d'interface entre les services (Kafka, HTTP, protocole).
-* `docs/` : Rapport du projet (PDF), analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons.
+* `docs/` : Rapport du projet (PDF), `documentation/` (analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons) et `captures/`.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
 
 ### Organisation du code
@@ -196,12 +196,12 @@ Documents du projet :
 
 | Document | Contenu |
 |---|---|
-| `docs/Rapport_Java_EE_Beck_Biette_Le_Poul.pdf` | **Rapport du projet** : architecture, chaque version du philosophe, moniteur, Master-Worker, déploiement, tests et résultats |
-| `docs/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
-| `docs/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
-| `docs/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
-| `docs/master-worker.md` | Master-Worker (§5) : degrés et accessibilité, partitionnement, pannes, mesures |
-| `docs/LISEZMOI-PROTOCOLE.md` | Guide du code du protocole à jetons (§3.3) : où se trouve chaque partie |
+| `docs/Rapport_Java_EE_-_Beck_Biette_Le_Poul.pdf` | **Rapport du projet** : architecture, chaque version du philosophe, moniteur, Master-Worker, déploiement, tests et résultats |
+| `docs/documentation/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
+| `docs/documentation/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
+| `docs/documentation/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
+| `docs/documentation/master-worker.md` | Master-Worker (§5) : degrés et accessibilité, partitionnement, pannes, mesures |
+| `docs/documentation/LISEZMOI-PROTOCOLE.md` | Guide du code du protocole à jetons (§3.3) : où se trouve chaque partie |
 | `docs/captures/` | Captures d'écran du tableau de bord (interblocage du superviseur naïf…) |
 
 ---
