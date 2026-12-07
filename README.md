@@ -11,7 +11,7 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 * `docker-compose.yml` : Lancement local de tout le système.
 * `k8s/` : Déploiement Kubernetes.
 * `CONTRACT.md` : Contrat d'interface entre les services (Kafka, HTTP, protocole).
-* `docs/` : Analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker.
+* `docs/` : Rapport du projet (PDF), analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker, guide du protocole à jetons.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
 
 ### Organisation du code
@@ -192,14 +192,17 @@ mvn clean verify
 
 Le test d'intégration (`TokenProtocolIntegrationTest`) lance Kafka dans Docker avec Testcontainers ; sans Docker, il est ignoré.
 
-Documents sur les tests et les comparaisons :
+Documents du projet :
 
 | Document | Contenu |
 |---|---|
+| `docs/Rapport_Java_EE_Beck_Biette_Le_Poul.pdf` | **Rapport du projet** : architecture, chaque version du philosophe, moniteur, Master-Worker, déploiement, tests et résultats |
 | `docs/analyse-tests.md` | Stratégie de tests (§4 du sujet) : ce qui est vérifié, ce qui ne l'est pas, limites |
 | `docs/failles-superviseur.md` | Failles du superviseur naïf et sans verrou (§2, §3.1), test qui montre chacune |
 | `docs/comparaison-jetons-zookeeper.md` | Protocole à jetons contre verrous ZooKeeper (§3.4) |
-| `docs/master-worker.md` | Master-Worker (§5) : partitionnement, pannes, mesures |
+| `docs/master-worker.md` | Master-Worker (§5) : degrés et accessibilité, partitionnement, pannes, mesures |
+| `docs/LISEZMOI-PROTOCOLE.md` | Guide du code du protocole à jetons (§3.3) : où se trouve chaque partie |
+| `docs/captures/` | Captures d'écran du tableau de bord (interblocage du superviseur naïf…) |
 
 ---
 
