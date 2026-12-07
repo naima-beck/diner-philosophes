@@ -14,6 +14,50 @@ Rq : Pour éditer le README, il faut : Faire un clic droit sur README.md > Séle
 * `docs/` : Analyse des tests, failles du superviseur, comparaison jetons / ZooKeeper, Master-Worker.
 * `.github/workflows/` : Pipeline d'intégration continue GitHub Actions.
 
+### Organisation du code
+
+Chaque service range son code par thème : un dossier par mode ou par responsabilité.
+Les tests suivent la même arborescence que le code qu'ils testent.
+
+```
+philosopher-service/src/main/java/com/projet/philosopher/
+├── PhilosopherServiceApplication.java   point d'entrée Spring Boot
+├── common/          commun à tous les modes : choix du mode, état d'un philosophe, numéros des fourchettes
+├── events/          publication des événements Kafka (philosopher-events), utilisée par tous les modes
+├── free/            §1   philosophes gâtés (mode free)
+├── supervisor/      §2, §3.1, §3.2   philosophes qui demandent leurs fourchettes au superviseur
+├── zookeeper/       §3.4 verrou distribué Curator, une fourchette = un verrou
+├── token/           §3.3 protocole à jetons (horloge de Lamport, cession, RESET)
+│   ├── message/     messages échangés entre philosophes (demande, jeton, fin de repas)
+│   └── network/     envoi HTTP entre pairs, avec réessais, et routes /protocol/*
+└── masterworker/    §5   calculs répartis sur les philosophes
+    ├── degrees/     degrés des sommets d'un graphe
+    └── reachability/ accessibilité dans un graphe orienté
+
+philosopher-service/src/test/java/com/projet/philosopher/
+└── mêmes dossiers, plus benchmark/ (comparaison jetons / ZooKeeper, lancée avec -Dperf=true)
+
+supervisor-service/src/main/java/com/projet/supervisor/
+├── SupervisorServiceApplication.java
+└── fork/            attribution des fourchettes (avec ou sans verrou)
+
+monitor-service/src/main/java/com/projet/monitor/
+├── MonitorServiceApplication.java
+├── messaging/       Kafka : lecture des événements, envoi des commandes
+├── model/           objets échangés (événements, commandes, vues pour le tableau de bord)
+├── state/           état de la table, détection des violations, statistiques
+├── service/         orchestration : événement reçu -> état -> diffusion SSE
+├── sse/             diffusion en direct vers le navigateur
+├── web/             routes HTTP (état, flux SSE, commandes START/STOP/RESET)
+└── dev/             faux philosophes pour développer le tableau de bord sans Kafka
+
+monitor-service/src/main/resources/static/src/   tableau de bord (JavaScript)
+├── core/            store et reducers (état de l'interface)
+├── data/            contrat, validation, sources live (SSE, commandes HTTP)
+├── bootstrap/ config/ mocks/
+└── ui/              layout, composants (table, historique, statistiques, contrôles, badges), utilitaires
+```
+
 ---
 
 ## 2. Prérequis

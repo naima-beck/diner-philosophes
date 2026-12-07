@@ -1,6 +1,6 @@
 # Protocole à jetons : code à ajouter (CONTRACT.md §5)
 
-Tout est dans le nouveau paquet `philosopher-service/src/main/java/com/projet/philosopher/protocol/`. Aucun fichier existant d'Axelle n'est modifié.
+Tout est dans le paquet `philosopher-service/src/main/java/com/projet/philosopher/token/` (sous-dossiers `message/` et `network/`). Aucun fichier existant d'Axelle n'est modifié.
 
 ## Où mettre quoi
 - Copier le dossier `philosopher-service/src/` dans le dépôt (main + test).
